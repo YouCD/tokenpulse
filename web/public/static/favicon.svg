@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <!-- Brand gradient: same 135° cyan → blue → magenta ramp as the app's
+         .logo-mark, so favicon and header logo read as one identity. -->
+    <linearGradient id="tp-g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#22d3ee"/>
+      <stop offset="0.6" stop-color="#4f8dff"/>
+      <stop offset="1" stop-color="#e879f9"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded-square tile (rx 14 ≈ the 10px corner on a 36px mark, scaled) -->
+  <rect width="64" height="64" rx="14" fill="url(#tp-g)"/>
+
+  <!-- Token bars: four blocks of varying height along the baseline —
+       the "token" half of the name, echoing the throughput bars in charts.
+       Opacity kept low so the pulse line stays the dominant shape. -->
+  <g fill="#041018" opacity="0.35">
+    <rect x="11" y="41" width="6" height="9" rx="2"/>
+    <rect x="22" y="35" width="6" height="15" rx="2"/>
+    <rect x="33" y="29" width="6" height="21" rx="2"/>
+    <rect x="44" y="37" width="6" height="13" rx="2"/>
+  </g>
+
+  <!-- Pulse waveform: the heartbeat line sweeps over the token bars —
+       the "pulse" half. Dark ink (#041018) matches the icon color the
+       header logo uses on the same gradient. The peak is deliberately
+       off-center (x=30) so the silhouette reads as a real heartbeat
+       rather than a symmetric "N". -->
+  <polyline
+    points="7,37 17,37 23,37 30,20 36,47 41,32 46,37 57,37"
+    fill="none"
+    stroke="#041018"
+    stroke-width="4.5"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+</svg>

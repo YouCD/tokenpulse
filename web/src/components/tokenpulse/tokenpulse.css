@@ -300,14 +300,15 @@ body[data-view='compare'] .bg-aurora {
   cursor: pointer;
 }
 
-.logo-mark {
+/* The brand SVG carries its own gradient tile, rounded corners and glow-free
+   artwork, so the old .logo-mark background/gradient rules are gone — keeping
+   them would double-paint behind the img. Size matches the mark's old 36px
+   box; the glow moves onto the image so the nav keeps its halo. */
+.logo-img {
   width: 36px;
   height: 36px;
   border-radius: 10px;
-  background: linear-gradient(135deg, #22d3ee, #4f8dff 60%, #e879f9);
-  display: grid;
-  place-items: center;
-  color: #041018;
+  display: block;
   box-shadow: 0 0 22px color-mix(in srgb, var(--cyan) 45%, transparent);
 }
 

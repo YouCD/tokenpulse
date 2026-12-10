@@ -17,9 +17,10 @@
       <div class="nav-in">
         <el-tooltip content="回到测速台" placement="bottom">
           <div class="logo" @click="switchView('bench')">
-            <div class="logo-mark">
-              <el-icon><Lightning /></el-icon>
-            </div>
+            <!-- Brand SVG (same file as the favicon): the gradient tile,
+                 token bars and pulse waveform are baked into the graphic,
+                 so .logo-mark no longer paints its own background. -->
+            <img class="logo-img" src="/static/favicon.svg" alt="Token Pulse" />
             <div>
               <div class="logo-word">TOKEN<b>PULSE</b></div>
               <div class="logo-sub">LLM INFERENCE BENCH · 推理测速台</div>

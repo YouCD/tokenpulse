@@ -1,4 +1,8 @@
-# Token Pulse
+<p align="center">
+  <img src="web/public/static/favicon.svg" alt="Token Pulse" width="72" height="72" />
+</p>
+
+<h1 align="center">Token Pulse</h1>
 
 LLM 推理性能测速工具：对 OpenAI 兼容网关发起矩阵式测速（多模型 × 多场景 × 多上下文档位 × 并发），采集 TTFT、Decode/Prefill 速度等指标，带异常检测与台账校准，结果入库并提供 Web 可视化。
 
@@ -159,7 +163,12 @@ golangci-lint run
 
 ## 数据存储
 
-- `data/tokenpulse.db`：SQLite（WAL），runs / providers / groups 等表，启动自动迁移；
-  首次启动会自动把旧的 `llm-speed.db`（含 WAL 文件）迁移改名
+- `data/tokenpulse.db`：SQLite（WAL），runs / providers / groups 等表，启动自动迁移
 - `results/`：每次运行的 JSON 归档、`*.anomaly.txt` 异常记录、
   `prefill-ledger.v1` / `delivery-ledger.v1` 台账文件
+
+## 致谢
+
+感谢 [zify9000/LLM-SPEED](https://github.com/zify9000/LLM-SPEED) ——
+Token Pulse 的前身。密度台账、异常守卫、矩阵测速等核心思路都源于该项目，
+本项目在其基础上用 Go + Vue 重写并扩展。
