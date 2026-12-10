@@ -116,6 +116,10 @@ func (bc *BenchmarkClient) One(ctx context.Context, params RequestParams) (*Requ
 	if resp.StatusCode() != 200 {
 		body, _ := io.ReadAll(resp.RawBody())
 		result.Err = fmt.Sprintf("HTTP %d: %s", resp.StatusCode(), string(body)[:min(len(body), 200)])
+		// Record the status so the matrix's fatal-error breaker can tell a
+		// deterministic rejection (4xx: bad model id, bad auth) from a
+		// transient failure (5xx, timeout) — see matrix.go.
+		result.HTTPStatus = resp.StatusCode()
 		return result, fmt.Errorf("%w: %d", ErrUnexpectedHTTPStatus, resp.StatusCode())
 	}
 

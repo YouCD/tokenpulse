@@ -19,7 +19,7 @@
       <!-- Overall averages -->
       <section class="pivot-sec">
         <div class="pivot-head">
-          <span class="ph-t">综合平均对比 <span class="dim">· 全指标</span></span>
+          <span class="ph-t">综合平均对比 <span class="dim">· {{ scenarioLabel }}</span></span>
           <span class="spacer"></span>
           <span class="dim ph-h">绿色高亮 = 该行最优</span>
         </div>
@@ -90,13 +90,19 @@
 // because the CSV builder needs the run list, which lives in the view.
 import { computed } from 'vue'
 import { List, Download } from '@element-plus/icons-vue'
-import { formatLength } from '../format'
+import { formatLength, scenarioShort } from '../format'
 import { buildOverallTable, buildLengthTable, type CmpEntry } from './compareData'
 
 const props = defineProps<{
   entries: CmpEntry[]
   metric: string
+  // Active scenario of the shared switch ('' = 全部). The overall table's
+  // subtitle used to be a fixed "全指标", which kept reading as "all data"
+  // even after the user picked 开发/写作 — now it names the actual scope.
+  scenario?: string
 }>()
+
+const scenarioLabel = computed(() => (props.scenario ? scenarioShort(props.scenario) : '全指标'))
 
 defineEmits<{
   export: []

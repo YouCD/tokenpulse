@@ -244,6 +244,10 @@ class ApiService {
       onPreview?: (data: any) => void
       onStopped?: (data: any) => void
       onFinished?: (data: any) => void
+      // Backend "error" event: the engine aborted the run itself (e.g. the
+      // fatal-4xx circuit breaker). Distinct from onError, which is a
+      // transport-level SSE failure.
+      onRunError?: (data: any) => void
       onError?: (error: Error) => void
     },
   ): () => void {
@@ -273,6 +277,9 @@ class ApiService {
         case 'stopped':
           callbacks.onStopped?.(data)
           break
+        case 'error':
+          callbacks.onRunError?.(data)
+          break
         case 'finished':
           callbacks.onFinished?.(data)
           eventSource.close()
@@ -298,6 +305,9 @@ class ApiService {
     eventSource.addEventListener('preview', (event) => dispatch(JSON.parse(event.data)))
     eventSource.addEventListener('stopped', (event) => dispatch(JSON.parse(event.data)))
     eventSource.addEventListener('finished', (event) => dispatch(JSON.parse(event.data)))
+    // NOTE: no addEventListener('error') — EventSource's own 'error' event is
+    // the connection-failure event (its data is not JSON), and the backend
+    // sends run-error frames as plain `data:` messages handled in dispatch().
 
     eventSource.onerror = (error) => {
       callbacks.onError?.(new Error(`SSE connection error: ${error}`))

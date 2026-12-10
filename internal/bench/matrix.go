@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -167,6 +169,72 @@ func PlannedPoints(cfg MatrixConfig) int {
 	return len(cfg.Models) * len(cfg.Scenarios) * len(cfg.Contexts) * len(cfg.Concurrencies) * cfg.Repeats
 }
 
+// fatalPointStreak is how many consecutive all-requests-4xx points trip the
+// circuit breaker. One is too eager: a single hiccup (gateway restart, load
+// balancer flapping a 400) would kill an otherwise healthy run. Two
+// consecutive points — i.e. at least 2×conc identical rejections — is a
+// config error (bad model id, revoked key), not weather.
+const fatalPointStreak = 2
+
+// pointIsFatal reports whether a failed point's every request was rejected
+// with a 4xx status (and at least one request exists). Points that failed for
+// other reasons (timeout, empty output, cancelled) return false: those can be
+// transient and a later point may succeed, so they never count toward the
+// breaker.
+func pointIsFatal(p *models.Point) bool {
+	if p.AllOK || len(p.Reqs) == 0 {
+		return false
+	}
+	for _, r := range p.Reqs {
+		if r == nil || r.HTTPStatus < 400 || r.HTTPStatus >= 500 {
+			return false
+		}
+	}
+	return true
+}
+
+// fatalBreaker is the circuit breaker's state: how many consecutive points
+// were rejected outright by the gateway. A 4xx means the gateway refused the
+// request itself — wrong model id, bad auth, malformed payload — so running
+// the remaining points can only produce the same failure while burning
+// wall-clock time (and possibly quota). 5xx/timeouts/empty-output never
+// count: those can be transient and a later point may succeed.
+type fatalBreaker struct {
+	streak int
+}
+
+// observe feeds one completed point to the breaker and returns the abort
+// message (and true) once fatalPointStreak consecutive all-4xx points have
+// been seen.
+func (b *fatalBreaker) observe(p *models.Point) (string, bool) {
+	if !pointIsFatal(p) {
+		b.streak = 0
+		return "", false
+	}
+	b.streak++
+	if b.streak < fatalPointStreak {
+		return "", false
+	}
+	// Deliberately just the status codes, not pointErrors(): the latter carries
+	// the gateway's full response body (a whole JSON error document with
+	// request_id), which made the toast unreadable. The operator can diagnose
+	// from the code — and the per-point logs / detail view keep the full body.
+	codes := make([]int, 0, len(p.Reqs))
+	seen := map[int]bool{}
+	for _, r := range p.Reqs {
+		if r != nil && !seen[r.HTTPStatus] {
+			seen[r.HTTPStatus] = true
+			codes = append(codes, r.HTTPStatus)
+		}
+	}
+	sort.Ints(codes)
+	status := fmt.Sprint(codes)
+	return fmt.Sprintf(
+		"网关连续拒绝请求（HTTP %s），已中止测试 — 请检查模型 ID / API Key / Base URL",
+		strings.Trim(status, "[]"),
+	), true
+}
+
 // iterateMatrix walks the model x scenario x context x concurrency matrix,
 // running each point. Labels let any nesting level bail out on stop.
 func (mr *MatrixRunner) iterateMatrix(ctx context.Context) {
@@ -175,6 +243,9 @@ func (mr *MatrixRunner) iterateMatrix(ctx context.Context) {
 	// synchronisation.
 	total := PlannedPoints(mr.cfg)
 	seq := 0
+
+	// Breaker state is local: two concurrent runs must not share one counter.
+	var breaker fatalBreaker
 
 	log.GetLogger().Infof("run %s: matrix start — %d point(s) planned across %d model(s) x %d scenario(s) x %d ctx tier(s) x %d concurrency level(s) x %d repeat(s)",
 		mr.results.RunID, total, len(mr.cfg.Models), len(mr.cfg.Scenarios), len(mr.cfg.Contexts), len(mr.cfg.Concurrencies), mr.cfg.Repeats)
@@ -203,31 +274,55 @@ runMatrix:
 					// Run a single point with repetitions
 					for rep := range mr.cfg.Repeats {
 						seq++
-						log.GetLogger().Infof("run %s: [%d/%d] point start %s", mr.results.RunID, seq, total, pointLabel(model, scenario, ctxTier, conc, rep))
-
-						point := mr.runPoint(ctx, model, scenario, ctxTier, conc, rep)
-
-						// Point results are the payload of the whole run: before this
-						// the server log recorded that a point *started* and nothing
-						// about how it measured, so the numbers existed only in the
-						// SSE stream and the database.
-						if point.AllOK {
-							log.GetLogger().Infof("run %s: [%d/%d] point ok %s — prompt=%d tok, ttft=%.0fms, prefill=%.1f tok/s, decode=%.1f tok/s, out=%d tok, total=%.0fms",
-								mr.results.RunID, seq, total, pointLabel(model, scenario, ctxTier, conc, rep),
-								point.PromptTokens, point.TTFTS, point.PrefillTokS, point.DecodeTokS, outTokens(point), point.TotalS)
-						} else {
-							log.GetLogger().Warnf("run %s: [%d/%d] point FAILED %s — %s",
-								mr.results.RunID, seq, total, pointLabel(model, scenario, ctxTier, conc, rep), pointErrors(point))
+						if mr.runAndRecordPoint(ctx, &breaker, model, scenario, ctxTier, conc, rep, seq, total) {
+							break runMatrix
 						}
-
-						mr.mu.Lock()
-						mr.results.Points = append(mr.results.Points, *point)
-						mr.mu.Unlock()
 					}
 				}
 			}
 		}
 	}
+}
+
+// runAndRecordPoint executes one point, logs its outcome, appends it to the
+// results and feeds the circuit breaker. Returns true when the breaker
+// tripped and the matrix must stop.
+func (mr *MatrixRunner) runAndRecordPoint(
+	ctx context.Context,
+	breaker *fatalBreaker,
+	model, scenario string,
+	ctxTier, conc, rep, seq, total int,
+) bool {
+	log.GetLogger().Infof("run %s: [%d/%d] point start %s", mr.results.RunID, seq, total, pointLabel(model, scenario, ctxTier, conc, rep))
+
+	point := mr.runPoint(ctx, model, scenario, ctxTier, conc, rep)
+
+	// Point results are the payload of the whole run: before this the server
+	// log recorded that a point *started* and nothing about how it measured,
+	// so the numbers existed only in the SSE stream and the database.
+	if point.AllOK {
+		log.GetLogger().Infof("run %s: [%d/%d] point ok %s — prompt=%d tok, ttft=%.0fms, prefill=%.1f tok/s, decode=%.1f tok/s, out=%d tok, total=%.0fms",
+			mr.results.RunID, seq, total, pointLabel(model, scenario, ctxTier, conc, rep),
+			point.PromptTokens, point.TTFTS, point.PrefillTokS, point.DecodeTokS, outTokens(point), point.TotalS)
+	} else {
+		log.GetLogger().Warnf("run %s: [%d/%d] point FAILED %s — %s",
+			mr.results.RunID, seq, total, pointLabel(model, scenario, ctxTier, conc, rep), pointErrors(point))
+	}
+
+	mr.mu.Lock()
+	mr.results.Points = append(mr.results.Points, *point)
+	mr.mu.Unlock()
+
+	// Circuit breaker: stop the run when the gateway keeps rejecting requests
+	// outright. Without it a wrong model id turns into a full-matrix wait for
+	// 0% success.
+	if msg, tripped := breaker.observe(point); tripped {
+		mr.results.Err = msg
+		log.GetLogger().Errorf("run %s: circuit breaker tripped: %s", mr.results.RunID, msg)
+		mr.emitEvent(map[string]any{"type": EventError, "msg": msg})
+		return true
+	}
+	return false
 }
 
 // checkStop reports whether the runner has been stopped, marking the result

@@ -1281,11 +1281,27 @@ bold label */
   white-space: nowrap;
 }
 
-.rc2-time-row .rc2-time {
-  margin-top: 0;
+/* Scenario chips on the run card's metrics row: same compact rhythm as the
+   detail panel's .scen-tags (EP's small tag is 24px tall against an 11px
+   stat line, which would inflate the row). */
+.rc2-scens {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
 }
 
-.rc-time-col {
+.rc2-scens .el-tag {
+  height: 18px;
+  padding: 0 6px;
+  font-size: 11px;
+  line-height: 16px;
+}
+
+/* Status column: right-aligned slot for the non-done status tag
+   (已取消/运行中/失败). Renamed from .rc-time-col when the timestamp was
+   removed — the card title already carries it. */
+.rc-status-col {
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -1334,6 +1350,16 @@ bold label */
   white-space: nowrap;
 }
 
+/* Timestamp inside the run title: dim mono at display size, weight 400 so
+   the model id stays the visually dominant part of the line. */
+.rc2-ts {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 400;
+  color: var(--faint);
+  letter-spacing: 0;
+}
+
 .rc-noteic {
   color: var(--amber);
 }
@@ -1345,12 +1371,6 @@ bold label */
 
 .rc2-stat b {
   font-size: 13px;
-}
-
-.rc2-time {
-  font-size: 10.5px;
-  color: var(--faint);
-  font-family: var(--mono);
 }
 
 .bulkbar {
@@ -2185,6 +2205,13 @@ table.pivot tr.avg td {
 /* ===== Results: custom groups ===== */
 .group-mgr-btn {
   flex-shrink: 0;
+}
+
+/* Element Plus only spaces icon-font buttons (.el-icon-xxx + span); a slot
+   <el-icon> followed by a bare text node gets no margin, so 管理分组 rendered
+   as "📁管理分组". Add the gap EP would have applied. */
+.group-mgr-btn .el-icon {
+  margin-right: 5px;
 }
 
 .gm-new {

@@ -54,28 +54,19 @@ export function buildCmpSeries(compareRuns: Run[]): CmpEntry[] {
       out.push({
         key: `${run.id}::${sc}`,
         run,
-        // Rebuilt through runTitleParts rather than appended to run.name, which
-        // lists every scenario at once ("… · 写作 · 开发 · 12/10 11:02") —
-        // appending would read "… · 12/10 11:02 · 写作". Same shape as the
-        // single-scenario branch, and the timestamp is what separates two runs
-        // of the same model and scenario instead of collapsing them to "· 2".
-        name: runTitleParts(run.modelId, [sc], run.createdAt),
+        // No scenario in the display name: the compare view's scenario switch
+        // always scopes every table/chart to one scenario, so "· 写作" in the
+        // column headers was redundant (the whole screen already says 写作).
+        // Same shape as the single-scenario branch and run.name; the timestamp
+        // is what separates two runs of the same model instead of collapsing
+        // them to "· 2".
+        name: runTitleParts(run.modelId, [], run.createdAt),
         color: run.color,
         rows: rows.filter((r) => r.scenario === sc),
       })
     }
   }
   return out
-}
-
-/** Whether any compared run carries more than one scenario. Drives the conditional
- *  场景 column: a single-scenario comparison would otherwise show a column of
- *  identical values, which is noise. */
-export function isMultiScenario(compareRuns: Run[]): boolean {
-  return compareRuns.some((r) => {
-    const set = new Set((r.rows as Row[]).map((x) => x.scenario).filter(Boolean))
-    return set.size > 1
-  })
 }
 
 export function overallOf(rows: Row[]) {

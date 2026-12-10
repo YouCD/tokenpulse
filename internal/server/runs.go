@@ -371,7 +371,14 @@ func (s *Server) saveRunToDatabase(runID string, cfg bench.MatrixConfig, results
 	}
 	run.StartedAt = startedAt
 	run.FinishedAt = finishedAt
-	run.Status = "completed"
+	// A circuit-breaker abort (results.Err set) means the gateway rejected
+	// everything — the run is a failure, not a completed measurement, even
+	// though points were persisted. Keep it distinguishable in the run list.
+	if results.Err != "" {
+		run.Status = "failed"
+	} else {
+		run.Status = "completed"
+	}
 
 	run.BaseURL = cfg.GatewayURL
 	run.APIKey = "" // Redacted

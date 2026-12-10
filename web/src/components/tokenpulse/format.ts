@@ -92,18 +92,11 @@ export function runTitleParts(modelId: string, scenarios: string[], createdAt: n
 }
 
 /**
- * runTitle is runTitleParts for the comma-joined scenario string the run-list
- * endpoint sends. Splitting it back is safe only because scenario ids are
- * validated against a comma-free allow-list on the backend; scenarioShort
- * passes an unrecognised id through unchanged rather than hiding it.
+ * runTitleParts is the single title builder. The run list feeds it an empty
+ * scenario list — scenarios render as tags on the card's metrics row instead —
+ * while the comparison chart splits a dual-scenario run into one series per
+ * scenario and passes that scenario in.
  */
-export function runTitle(model: string, scenario: string, createdAt: number): string {
-  const scens = scenario
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean)
-  return runTitleParts(model, scens, createdAt)
-}
 
 // formatDuration renders a millisecond duration with a human-friendly unit:
 //   < 1ms    → 2 decimals, e.g. "0.45ms"

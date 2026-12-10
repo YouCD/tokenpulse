@@ -9,7 +9,7 @@
 import { watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { pointToRow, type BenchRow } from '../api'
-import { runTitle, scenarioShort, toCsv } from '../format'
+import { runTitleParts, scenarioShort, toCsv } from '../format'
 import { useTokenPulseStore, type Provider, type Run } from '../store'
 
 type Row = BenchRow
@@ -64,11 +64,7 @@ export function useRunsData(deps: LiveRunDeps) {
         '#fb7185',
         '#facc15',
       ]
-      // The scenario string is kept aside so the title can be rebuilt after user
-      // corrections are applied — it is not stored on Run.
-      const scenByRun = new Map<string, string>()
       const runsList: Run[] = data.runs.map((run: any, i: number) => {
-        scenByRun.set(run.run_id, run.scenario || '')
         return {
           id: run.run_id,
           name: '',
@@ -99,6 +95,13 @@ export function useRunsData(deps: LiveRunDeps) {
                       : 'error',
           config: {
             lengths: [],
+            // Scenario ids are known from the list endpoint's scenario string
+            // ("creative, code"). Seeding them here lets the run cards show
+            // 写作/开发 tags without waiting for the detail hydration.
+            scenarios: (run.scenario || '')
+              .split(',')
+              .map((s: string) => s.trim())
+              .filter(Boolean),
             repeats: 1,
             maxTokens: 512,
           },
@@ -109,6 +112,8 @@ export function useRunsData(deps: LiveRunDeps) {
       // each title. The title is derived, never stored, so there is no name to
       // restore here — but it is built *after* the corrections because a corrected
       // model id must show up in the title, not only in the model-id field.
+      // Scenarios are deliberately absent from the title: they render as tags
+      // on the card's metrics row, and repeating them here would duplicate them.
       const annot = store.loadAnnotations()
       for (const r of runsList) {
         const a = annot[r.id]
@@ -116,7 +121,7 @@ export function useRunsData(deps: LiveRunDeps) {
           if (a.modelId) r.modelId = a.modelId
           r.note = a.note || ''
         }
-        r.name = runTitle(r.modelId, scenByRun.get(r.id) || '', r.createdAt)
+        r.name = runTitleParts(r.modelId, [], r.createdAt)
       }
       store.setRuns(runsList)
       // The list arrives as stubs (rows: []); drop stale hydration marks so

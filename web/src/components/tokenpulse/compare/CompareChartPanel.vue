@@ -20,6 +20,29 @@
         </el-radio-group>
       </div>
     </template>
+    <!-- Grouped HTML legend: ECharts' built-in legend is a flat series list,
+         which is unreadable once multi-scenario runs split into one line per
+         scenario. Here each run is a group (colored dot + name) and its
+         scenarios are toggleable chips underneath. -->
+    <div v-if="legendGroups.length" class="cmp-legend">
+      <div v-for="g in legendGroups" :key="g.runId" class="cmp-legend-group">
+        <span class="clg-run">
+          <span class="clg-dot" :style="{ background: g.color }"></span>
+          <b>{{ g.name }}</b>
+        </span>
+        <button
+          v-for="item in g.items"
+          :key="item.name"
+          class="clg-item"
+          :class="{ off: hiddenSeries.has(item.name) }"
+          :style="{ '--c': g.color }"
+          @click="toggleSeries(item.name)"
+        >
+          <span class="clg-swatch" :style="{ background: g.color }"></span>
+          {{ item.label }}
+        </button>
+      </div>
+    </div>
     <div class="cmp-chart" ref="cmpChart"></div>
   </el-card>
 </template>
@@ -28,10 +51,10 @@
 // 对比折线图 panel: one ECharts line per comparison entry, metric switchable
 // via the header radio group. Owns the chart instance lifecycle and theme
 // redraw; series data comes from the shared compareData derivations.
-import { ref, onMounted, onUnmounted, nextTick, watch } from 'vue'
+import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import { TrendCharts } from '@element-plus/icons-vue'
 import { cssVar, chartTooltipStyle } from '../../../theme'
-import { formatLength } from '../format'
+import { formatLength, scenarioShort } from '../format'
 import { METRICS, type CmpEntry } from './compareData'
 
 const props = defineProps<{
@@ -45,6 +68,56 @@ defineEmits<{
 
 const cmpChart = ref<HTMLElement>()
 let cmpInst: any = null
+
+/** De-dup series names: entries with identical names would collapse into a
+ *  single legend entry, making extra lines look missing. Shared by the chart
+ *  renderer and the HTML legend so both address a series by the same key. */
+function buildSeriesNames(entries: CmpEntry[]): Map<CmpEntry, string> {
+  const nameCount = new Map<string, number>()
+  const out = new Map<CmpEntry, string>()
+  for (const entry of entries) {
+    const base = entry.name
+    const n = nameCount.get(base) || 0
+    nameCount.set(base, n + 1)
+    out.set(entry, n ? `${base} · ${n + 1}` : base)
+  }
+  return out
+}
+
+// Toggled-off series, keyed by the deduped series name. Filtering happens at
+// render time (setOption with notMerge) rather than through ECharts' legend
+// selection: the built-in legend is replaced by the grouped HTML one above.
+const hiddenSeries = ref(new Set<string>())
+
+/** Legend grouped by run: one group per compared run (colored dot + name),
+ *  scenario chips underneath. Single-scenario runs get one chip. */
+const legendGroups = computed(() => {
+  const names = buildSeriesNames(props.entries)
+  const groups: Array<{
+    runId: string
+    name: string
+    color: string
+    items: Array<{ name: string; label: string }>
+  }> = []
+  for (const [entry, seriesName] of names) {
+    let g = groups.find((x) => x.runId === entry.run.id)
+    if (!g) {
+      g = { runId: entry.run.id, name: entry.run.name, color: entry.color, items: [] }
+      groups.push(g)
+    }
+    const sc = entry.rows[0]?.scenario
+    g.items.push({ name: seriesName, label: sc ? scenarioShort(sc) : '—' })
+  }
+  return groups
+})
+
+function toggleSeries(name: string) {
+  const next = new Set(hiddenSeries.value)
+  if (next.has(name)) next.delete(name)
+  else next.add(name)
+  hiddenSeries.value = next
+  void renderCmpChart()
+}
 
 /** Resolve a hex color into an "r,g,b" string for rgba() gradients. */
 function hexToRGB(hex: string, fallback = '143,163,200'): string {
@@ -83,40 +156,40 @@ async function renderCmpChart() {
   const metric = props.metric
   const isMs = metric === 'ttft' || metric === 'total'
   const unit = isMs ? 's' : 'tok/s'
-  // De-dup series names: entries with identical names would collapse into a
-  // single legend entry, making extra lines look missing.
-  const nameCount = new Map<string, number>()
-  const series = entries.map((entry) => {
-    const base = entry.name
-    const n = nameCount.get(base) || 0
-    nameCount.set(base, n + 1)
-    return {
-      name: n ? `${base} · ${n + 1}` : base,
-      type: 'line',
-      smooth: true,
-      symbol: 'circle',
-      symbolSize: 7,
-      connectNulls: true,
-      lineStyle: { width: 2.5, color: entry.color },
-      itemStyle: { color: entry.color },
-      areaStyle: mkArea(entry.color),
-      data: lens.map((len) => {
-        const rows = entry.rows.filter((r) => r.len === len && r.ok)
-        if (!rows.length) return null
-        const avg = rows.reduce((acc: number, r: any) => acc + r[metric], 0) / rows.length
-        return isMs ? +(avg / 1000).toFixed(3) : +avg.toFixed(1)
-      }),
-    }
-  })
+  // Series list excludes toggled-off entries (the grouped HTML legend owns
+  // visibility now). nameToEntry still maps every series back to its entry so
+  // the tooltip formatter can group rows by run.
+  const names = buildSeriesNames(entries)
+  const nameToEntry = new Map<string, CmpEntry>()
+  const series = entries
+    .filter((entry) => !hiddenSeries.value.has(names.get(entry)!))
+    .map((entry) => {
+      const seriesName = names.get(entry)!
+      nameToEntry.set(seriesName, entry)
+      return {
+        name: seriesName,
+        type: 'line',
+        smooth: true,
+        symbol: 'circle',
+        symbolSize: 7,
+        connectNulls: true,
+        lineStyle: { width: 2.5, color: entry.color },
+        itemStyle: { color: entry.color },
+        areaStyle: mkArea(entry.color),
+        data: lens.map((len) => {
+          const rows = entry.rows.filter((r) => r.len === len && r.ok)
+          if (!rows.length) return null
+          const avg = rows.reduce((acc: number, r: any) => acc + r[metric], 0) / rows.length
+          return isMs ? +(avg / 1000).toFixed(3) : +avg.toFixed(1)
+        }),
+      }
+    })
   cmpInst.setOption(
     {
       backgroundColor: 'transparent',
-      grid: { left: 56, right: 20, top: 42, bottom: 30 },
-      legend: {
-        top: 8,
-        textStyle: { color: cssVar('--dim', '#8fa3c8'), fontSize: 11 },
-        itemWidth: 14,
-      },
+      grid: { left: 56, right: 20, top: 20, bottom: 30 },
+      // Built-in legend replaced by the grouped HTML legend (see template).
+      legend: { show: false },
       tooltip: {
         trigger: 'axis',
         ...chartTooltipStyle(),
@@ -125,12 +198,54 @@ async function renderCmpChart() {
           if (!arr.length) return ''
           const meta = (METRICS as any)[metric]
           const head = `${arr[0].axisValue} · ${meta?.label || metric}`
-          const rows = arr.map((p: any) => {
-            if (p.value == null) return `${p.marker}${p.seriesName}: —`
-            const val = isMs ? `${p.value} s` : `${p.value} ${meta?.unit || ''}`.trim()
-            return `${p.marker}${p.seriesName}: ${val}`
-          })
-          return `<div style="margin-bottom:4px;color:#8fa3c8">${head}</div>${rows.join('<br>')}`
+
+          // Grouped layout: one run can contribute several series (a
+          // multi-scenario run is split into one column per scenario), and the
+          // flat list used to repeat "model · scenario · timestamp" on every
+          // line — five nearly identical rows and the actual comparison
+          // (which scenario, what value) buried at the end. Now: the run is
+          // the header (marker + name), and each of its scenarios is an
+          // indented row with just the label and value.
+          const groups: Array<{ marker: string; title: string; rows: string[] }> = []
+          const byRun = new Map<string, { marker: string; title: string; rows: string[] }>()
+          for (const p of arr) {
+            const entry = nameToEntry.get(p.seriesName)
+            const run = entry?.run
+            const val =
+              p.value == null
+                ? '—'
+                : isMs
+                  ? `${p.value} s`
+                  : `${p.value} ${meta?.unit || ''}`.trim()
+            if (!run) {
+              // No entry match (should not happen): fall back to a flat row.
+              groups.push({ marker: p.marker, title: p.seriesName, rows: [val] })
+              continue
+            }
+            let g = byRun.get(run.id)
+            if (!g) {
+              g = { marker: p.marker, title: run.name, rows: [] }
+              byRun.set(run.id, g)
+              groups.push(g)
+            }
+            // The scenario distinguishes the rows under one run header; a
+            // single-scenario run has just one unlabelled row.
+            const sc = entry?.rows[0]?.scenario
+            g.rows.push(`${sc ? scenarioShort(sc) + ' ' : ''}${val}`)
+          }
+
+          return (
+            `<div style="margin-bottom:6px;color:#8fa3c8">${head}</div>` +
+            groups
+              .map(
+                (g) =>
+                  `<div style="margin-top:6px">${g.marker}<b>${g.title}</b></div>` +
+                  g.rows
+                    .map((r) => `<div style="padding-left:18px;font-family:var(--mono)">${r}</div>`)
+                    .join(''),
+              )
+              .join('')
+          )
         },
       },
       xAxis: {
@@ -188,5 +303,77 @@ watch(
 :deep(.el-card__header) {
   padding-left: 16px;
   padding-right: 16px;
+}
+
+/* ===== Grouped HTML legend (replaces the flat ECharts legend) ===== */
+.cmp-legend {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.cmp-legend-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+/* Run header: dot + name, one per compared run */
+.clg-run {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--ink);
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.clg-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+
+/* Scenario chip: click toggles that series. The swatch doubles as the line
+   color swatch; .off dims it so a hidden series reads as switched-off. */
+.clg-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border: 1px solid var(--line2);
+  border-radius: 999px;
+  background: var(--btn-bg);
+  color: var(--dim);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.clg-item:hover {
+  border-color: var(--c);
+  color: var(--ink);
+}
+
+.clg-swatch {
+  width: 10px;
+  height: 3px;
+  border-radius: 2px;
+  flex: none;
+}
+
+.clg-item.off {
+  opacity: 0.4;
+}
+
+.clg-item.off .clg-swatch {
+  background: var(--faint) !important;
 }
 </style>

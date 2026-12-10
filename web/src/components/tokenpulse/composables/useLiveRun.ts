@@ -222,6 +222,13 @@ export function useLiveRun() {
           if (pts.length > 4000) pts.splice(0, pts.length - 4000)
         }
       },
+      onRunError: (data) => {
+        // The engine aborted the run itself (fatal-4xx circuit breaker: the
+        // gateway rejects every request — bad model id / auth). Record the
+        // message so onFinished doesn't toast "任务完成" right after.
+        live.value.firstErr = true
+        ElMessage.error(data?.msg || '测速任务被中止')
+      },
       onStopped: () => {
         live.value.active = false
         live.value.cancelled = true
@@ -244,7 +251,12 @@ export function useLiveRun() {
         // The backend persists the run before emitting "finished", so the
         // fresh list now contains it — refresh without a page reload.
         onRunSettled?.()
-        ElMessage.success(`测速任务完成 (${live.value.run?.rows.length || 0} 个测试点)`)
+        if (live.value.firstErr) {
+          // Circuit-breaker abort: the run ended early, "完成" would be a lie.
+          ElMessage.error('测速任务已中止，结果仅供参考')
+        } else {
+          ElMessage.success(`测速任务完成 (${live.value.run?.rows.length || 0} 个测试点)`)
+        }
       },
       onError: (error) => {
         console.error('SSE error:', error)

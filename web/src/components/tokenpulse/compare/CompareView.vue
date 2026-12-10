@@ -8,17 +8,30 @@
     </div>
 
     <div class="compare-grid">
-      <ComparePicker :runs="props.runs" :ui="props.ui" />
+      <!-- Scenario switch: sits above the picker because it filters two things
+           — the picker's run chips (only runs with data for the selected
+           scenario) and the chart/tables (one scenario per column). Default
+           开发; no 全部 pill: a comparison is always read per scenario. -->
+      <div v-if="multiScenarioSwitch" class="len-tabs cmp-scen-switch">
+        <el-button v-for="sc in cmpScenarios" :key="sc" size="small" @click="scenarioFilter = sc">
+          <div class="len-tab" :class="{ on: scenarioFilter === sc }">
+            <span class="lt-l">{{ scenarioShort(sc) }}</span>
+          </div>
+        </el-button>
+      </div>
+
+      <ComparePicker :runs="props.runs" :ui="props.ui" :scenario="scenarioFilter" />
 
       <template v-if="compareRuns.length">
         <CompareChartPanel
-          :entries="cmpSeries"
+          :entries="filteredCmpSeries"
           :metric="props.ui.metric"
           @update:metric="$emit('update-metric', $event)"
         />
         <CompareTablesPanel
-          :entries="cmpSeries"
+          :entries="filteredCmpSeries"
           :metric="props.ui.metric"
+          :scenario="scenarioFilter"
           @export="exportComparison"
         />
         <CompareAnnotPanel :compare-runs="compareRuns" />
@@ -34,18 +47,19 @@
 
 <script setup lang="ts">
 // 对比实验室 view: thin orchestrator. Owns the shared derivations (series
-// splitting, multi-scenario detection) and the CSV export; the three panels
-// below are pure consumers.
-import { computed } from 'vue'
+// splitting, scenario switch, multi-scenario detection) and the CSV export;
+// the panels below are pure consumers.
+import { ref, computed, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Switch } from '@element-plus/icons-vue'
 import { formatLength, formatTps, scenarioShort, toCsv } from '../format'
 import type { Run } from '../store'
+import type { BenchRow as Row } from '../api'
 import ComparePicker from './ComparePicker.vue'
 import CompareChartPanel from './CompareChartPanel.vue'
 import CompareTablesPanel from './CompareTablesPanel.vue'
 import CompareAnnotPanel from './CompareAnnotPanel.vue'
-import { buildCmpSeries, isMultiScenario } from './compareData'
+import { buildCmpSeries, type CmpEntry } from './compareData'
 
 const props = defineProps<{
   runs: Run[]
@@ -59,7 +73,49 @@ defineEmits<{
 }>()
 
 const cmpSeries = computed(() => buildCmpSeries(props.compareRuns))
-const multiScenario = computed(() => isMultiScenario(props.compareRuns))
+
+// ===== Scenario switch =====
+// The distinct scenarios across ALL runs, not just the selected ones: the
+// switch also filters the picker's chips, so deriving it from compareRuns
+// would shrink the pill row every time a run was deselected (and could hide
+// the pill for a scenario the user still wants to switch to).
+const cmpScenarios = computed(() => {
+  const set = new Set<string>()
+  for (const run of props.runs) {
+    for (const r of (run.rows || []) as Row[]) if (r.scenario) set.add(r.scenario)
+  }
+  return [...set].sort()
+})
+const multiScenarioSwitch = computed(() => cmpScenarios.value.length > 1)
+
+// Default for a multi-scenario comparison is 开发 (code): consistent with the
+// results view, and the common case is comparing the same model's scenarios.
+// Falls back to the first scenario when a set has no code data.
+function defaultScenarioFilter(): string {
+  const scens = cmpScenarios.value
+  if (scens.length <= 1) return ''
+  return scens.includes('code') ? 'code' : scens[0]
+}
+
+const scenarioFilter = ref(defaultScenarioFilter())
+watch(
+  cmpScenarios,
+  (scens) => {
+    // Keep the user's pick while it still exists in the set (e.g. after
+    // toggling one run off); otherwise fall back to the default.
+    if (!scenarioFilter.value || !scens.includes(scenarioFilter.value)) {
+      scenarioFilter.value = defaultScenarioFilter()
+    }
+  },
+  { immediate: true },
+)
+
+/** Series the chart and tables actually render: entries whose rows carry the
+ *  selected scenario. '' shows everything. */
+const filteredCmpSeries = computed<CmpEntry[]>(() => {
+  if (!scenarioFilter.value) return cmpSeries.value
+  return cmpSeries.value.filter((e) => e.rows.some((r) => r.scenario === scenarioFilter.value))
+})
 
 function exportComparison() {
   if (!props.compareRuns.length) {
@@ -67,12 +123,19 @@ function exportComparison() {
     return
   }
 
-  // Export as CSV. Walks cmpSeries rather than compareRuns so the export matches
-  // the on-screen table: a dual-scenario run is already split there.
+  // Export as CSV. Walks the filtered series rather than compareRuns so the
+  // export matches the on-screen tables: a scenario switch narrows both.
+  const series = filteredCmpSeries.value
+  // The 场景 column only appears when the exported rows actually span more
+  // than one scenario — a filtered export is single-scenario by definition.
+  const exportScens = new Set<string>()
+  series.forEach((e) => e.rows.forEach((r) => r.scenario && exportScens.add(r.scenario)))
+  const multi = exportScens.size > 1
+
   const headers = [
     '组名',
     '模型',
-    ...(multiScenario.value ? ['场景'] : []),
+    ...(multi ? ['场景'] : []),
     '上下文',
     '轮次',
     'TTFT(s)',
@@ -84,12 +147,12 @@ function exportComparison() {
   ]
   const rows: string[][] = []
 
-  cmpSeries.value.forEach((e) => {
+  series.forEach((e) => {
     e.rows.forEach((r) => {
       rows.push([
         e.name,
         e.run.modelId,
-        ...(multiScenario.value ? [scenarioShort(r.scenario)] : []),
+        ...(multi ? [scenarioShort(r.scenario)] : []),
         formatLength(r.len),
         r.rep.toString(),
         r.ok ? (r.ttft / 1000).toFixed(3) : '—',

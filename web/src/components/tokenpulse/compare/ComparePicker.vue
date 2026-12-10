@@ -43,7 +43,7 @@
         </div>
         <el-row v-show="!collapsedGroups[g.key]" class="cmp-picker" :gutter="10">
           <el-col v-for="run in g.runs" :key="run.id" :xs="24" :sm="8" :md="8" :lg="8">
-            <el-tooltip :content="'测试时间 ' + formatStamp(run.createdAt)" placement="top">
+            <el-tooltip :content="tooltipOf(run)" placement="top">
               <el-button
                 size="small"
                 class="cmp-chip"
@@ -74,14 +74,37 @@
 import { reactive, computed } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Switch, Plus, CircleClose, ArrowRight } from '@element-plus/icons-vue'
-import { formatStamp } from '../format'
+import { formatStamp, scenarioShort } from '../format'
 import { useTokenPulseStore, type Run } from '../store'
 
 const store = useTokenPulseStore()
 
+/** Chip tooltip: 测试时间 + the run's scenarios. Scenarios come from
+ *  config.scenarios first (the declared set, stable mid-run), falling back to
+ *  observed rows — same precedence as the runcard tags in the results view.
+ *  The chip itself doesn't show scenarios, so the hover is the only place a
+ *  multi-scenario run says so before it's picked. */
+function runScenariosOf(run: Run): string[] {
+  const declared = (run.config as any)?.scenarios
+  if (Array.isArray(declared) && declared.length) return declared
+  const seen = new Set<string>()
+  for (const r of (run.rows || []) as any[]) if (r.scenario) seen.add(r.scenario)
+  return [...seen]
+}
+
+function tooltipOf(run: Run): string {
+  const scens = runScenariosOf(run).map(scenarioShort)
+  const base = '测试时间 ' + formatStamp(run.createdAt)
+  return scens.length ? `${base} · 场景：${scens.join('、')}` : base
+}
+
 const props = defineProps<{
   runs: Run[]
   ui: any
+  // Active scenario of the compare view's switch ('' = no filter). Chips are
+  // filtered to runs that actually have measured rows for this scenario: a
+  // 开发-only chip set next to 写作 columns would be an empty column.
+  scenario?: string
 }>()
 
 // ===== Grouped & collapsible chip sections =====
@@ -95,15 +118,23 @@ interface ChipGroup {
   runs: Run[]
 }
 
+/** Whether a run has measured data for the active scenario. '' shows all.
+ *  Uses observed rows (not config.scenarios) — the chip means "there is data
+ *  here to compare", so a declared-but-never-measured scenario doesn't count. */
+function runHasScenario(run: Run): boolean {
+  if (!props.scenario) return true
+  return ((run.rows || []) as any[]).some((r) => r.scenario === props.scenario)
+}
+
 const orderedGroups = computed<ChipGroup[]>(() => {
   const gs = [...store.groups].sort((a, b) => a.name.localeCompare(b.name, 'zh'))
   const out: ChipGroup[] = []
   for (const g of gs) {
-    const runs = props.runs.filter((r) => g.runIds.includes(r.id))
+    const runs = props.runs.filter((r) => g.runIds.includes(r.id) && runHasScenario(r))
     if (runs.length) out.push({ key: g.id, name: g.name, runs })
   }
   const grouped = new Set<string>(gs.flatMap((g) => g.runIds))
-  const rest = props.runs.filter((r) => !grouped.has(r.id))
+  const rest = props.runs.filter((r) => !grouped.has(r.id) && runHasScenario(r))
   if (rest.length) out.push({ key: '__none__', name: '未分组', runs: rest })
   return out
 })

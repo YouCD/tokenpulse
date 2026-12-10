@@ -154,7 +154,11 @@ body {
   transition: all 0.16s;
 }
 
-.el-button--primary {
+/* Gradient fills are for solid buttons only: text/link buttons (is-text) must
+   stay transparent — EP styles them with the type colour alone. Without the
+   :not(.is-text) guard the 分组管理 dialog's text delete button rendered as a
+   solid red blob with the icon invisible against it. */
+.el-button--primary:not(.is-text) {
   background: linear-gradient(135deg, #22d3ee, #4f8dff);
   border: none;
   color: #041018;
@@ -162,13 +166,13 @@ body {
   box-shadow: 0 4px 22px color-mix(in srgb, var(--cyan) 35%, transparent);
 }
 
-.el-button--primary:hover {
+.el-button--primary:not(.is-text):hover {
   filter: brightness(1.12);
   transform: translateY(-1px);
   box-shadow: 0 6px 28px color-mix(in srgb, var(--cyan) 50%, transparent);
 }
 
-.el-button--danger {
+.el-button--danger:not(.is-text) {
   background: linear-gradient(135deg, #fb7185, #fb923c);
   border: none;
   color: #210608;
@@ -176,7 +180,7 @@ body {
   box-shadow: 0 4px 22px rgba(251, 113, 133, 0.35);
 }
 
-.el-button--danger:hover {
+.el-button--danger:not(.is-text):hover {
   filter: brightness(1.1);
 }
 
@@ -195,13 +199,15 @@ body {
   --el-button-active-text-color: var(--cyan);
 }
 
-.el-button--primary {
+/* Hover vars likewise: a text button must hover to a faint tint, not the
+   solid gradient-ink fill meant for solid buttons. */
+.el-button--primary:not(.is-text) {
   --el-button-hover-bg-color: #35dcf5;
   --el-button-hover-border-color: transparent;
   --el-button-hover-text-color: #041018;
 }
 
-.el-button--danger {
+.el-button--danger:not(.is-text) {
   --el-button-hover-bg-color: #fb8296;
   --el-button-hover-border-color: transparent;
   --el-button-hover-text-color: #210608;
@@ -758,13 +764,13 @@ body {
 
 /* Gradient CTAs: deeper, saturated gradients with white ink read better
    on light surfaces than the dark-theme neon fills */
-:root[data-theme='light'] .el-button--primary {
+:root[data-theme='light'] .el-button--primary:not(.is-text) {
   background: linear-gradient(135deg, #0891b2, #2563eb);
   color: #ffffff;
   box-shadow: 0 4px 16px rgba(8, 145, 178, 0.28);
 }
 
-:root[data-theme='light'] .el-button--primary:hover {
+:root[data-theme='light'] .el-button--primary:not(.is-text):hover {
   box-shadow: 0 6px 20px rgba(8, 145, 178, 0.36);
 }
 
@@ -773,7 +779,7 @@ body {
   --el-button-hover-text-color: #ffffff;
 }
 
-:root[data-theme='light'] .el-button--danger {
+:root[data-theme='light'] .el-button--danger:not(.is-text) {
   background: linear-gradient(135deg, #e11d48, #ea580c);
   color: #ffffff;
   box-shadow: 0 4px 16px rgba(225, 29, 72, 0.25);

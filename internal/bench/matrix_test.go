@@ -291,3 +291,86 @@ func TestValidateScenarios(t *testing.T) {
 		})
 	}
 }
+
+// TestPointIsFatal pins the circuit-breaker classification: only points whose
+// every request was rejected with a 4xx count as fatal. 5xx, transport errors
+// (no HTTP status) and healthy points must not — a transient failure would
+// otherwise abort an otherwise valid run.
+func TestPointIsFatal(t *testing.T) {
+	tests := []struct {
+		name string
+		p    *models.Point
+		want bool
+	}{
+		{
+			name: "all requests 4xx",
+			p: &models.Point{Reqs: []*models.RequestResult{
+				{HTTPStatus: 404, Err: "HTTP 404: model not found"},
+				{HTTPStatus: 401, Err: "HTTP 401: unauthorized"},
+			}},
+			want: true,
+		},
+		{
+			name: "one request 5xx makes it non-fatal",
+			p: &models.Point{Reqs: []*models.RequestResult{
+				{HTTPStatus: 404, Err: "HTTP 404"},
+				{HTTPStatus: 503, Err: "HTTP 503"},
+			}},
+			want: false,
+		},
+		{
+			name: "transport error (no HTTP status) is non-fatal",
+			p: &models.Point{Reqs: []*models.RequestResult{
+				{Err: "request failed: dial tcp: connection refused"},
+			}},
+			want: false,
+		},
+		{
+			name: "healthy point",
+			p:    &models.Point{AllOK: true, Reqs: []*models.RequestResult{{}}},
+			want: false,
+		},
+		{
+			name: "failed point with no requests",
+			p:    &models.Point{},
+			want: false,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := pointIsFatal(tt.p); got != tt.want {
+				t.Errorf("pointIsFatal() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestFatalBreaker trips on consecutive all-4xx points and resets on any
+// non-fatal point (including a healthy one).
+func TestFatalBreaker(t *testing.T) {
+	fatal := &models.Point{Reqs: []*models.RequestResult{
+		{HTTPStatus: 404, Err: "HTTP 404: model not found"},
+	}}
+	healthy := &models.Point{AllOK: true, Reqs: []*models.RequestResult{{}}}
+
+	var b fatalBreaker
+	if _, tripped := b.observe(fatal); tripped {
+		t.Error("one fatal point should not trip the breaker")
+	}
+	if _, tripped := b.observe(healthy); tripped {
+		t.Error("a healthy point must never trip the breaker")
+	}
+	if b.streak != 0 {
+		t.Errorf("streak = %d after healthy point, want 0", b.streak)
+	}
+	if _, tripped := b.observe(fatal); tripped {
+		t.Error("streak must have been reset by the healthy point")
+	}
+	msg, tripped := b.observe(fatal)
+	if !tripped {
+		t.Fatal("two consecutive fatal points must trip the breaker")
+	}
+	if !strings.Contains(msg, "HTTP 404") {
+		t.Errorf("abort message %q should carry the gateway's reason", msg)
+	}
+}

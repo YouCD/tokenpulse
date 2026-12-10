@@ -32,12 +32,17 @@ type RequestResult struct {
 	DecodeWindow float64 `json:"decode_window_ms"`
 	DecodeSpeed  float64 `json:"decode_tok_s"`
 	FinishReason string  `json:"finish_reason"`
-	Err          string  `json:"err,omitempty"`
-	UsageReal    bool    `json:"usage_real"`
-	StartAbs     float64 `json:"start_abs"`
-	FirstAbs     float64 `json:"first_abs"`
-	LastAbs      float64 `json:"last_abs"`
-	Preview      string  `json:"preview,omitempty"`
+	// HTTPStatus records the gateway's HTTP status when the request failed at
+	// the transport level (0 = no HTTP response). The matrix's fatal-error
+	// breaker classifies on it: a 4xx rejection (bad model id, bad auth) will
+	// not fix itself by running the remaining points.
+	HTTPStatus int     `json:"http_status,omitempty"`
+	Err        string  `json:"err,omitempty"`
+	UsageReal  bool    `json:"usage_real"`
+	StartAbs   float64 `json:"start_abs"`
+	FirstAbs   float64 `json:"first_abs"`
+	LastAbs    float64 `json:"last_abs"`
+	Preview    string  `json:"preview,omitempty"`
 }
 
 // RunSummary represents a high-level summary of a benchmark run
