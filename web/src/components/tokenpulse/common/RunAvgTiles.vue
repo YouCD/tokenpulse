@@ -1,7 +1,11 @@
 <template>
   <div class="sum-tiles">
     <div v-for="t in tiles" :key="t.label" class="tile" :style="{ '--c': t.color }">
-      <div class="tile-l" :title="t.label"><span class="tile-label">{{ t.label }}</span></div>
+      <div class="tile-l">
+        <el-tooltip :content="t.label" placement="top">
+          <span class="tile-label">{{ t.label }}</span>
+        </el-tooltip>
+      </div>
       <div class="tile-v">
         <span>{{ t.value }}</span>
         <span v-if="t.unit" class="unit">{{ t.unit }}</span>

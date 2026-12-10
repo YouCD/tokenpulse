@@ -10,19 +10,20 @@
         <el-tag :type="live.active ? 'success' : 'info'" size="small">
           {{ live.active ? '进行中' : '上次结果' }}
         </el-tag>
-        <span
-          class="dim"
-          style="
-            font-size: 11.5px;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            white-space: nowrap;
-            max-width: 280px;
-          "
-          :title="recordsRun?.name"
-        >
-          {{ recordsRun?.name || '测试运行' }}
-        </span>
+        <el-tooltip :content="recordsRun?.name || '测试运行'" placement="top">
+          <span
+            class="dim"
+            style="
+              font-size: 11.5px;
+              overflow: hidden;
+              text-overflow: ellipsis;
+              white-space: nowrap;
+              max-width: 280px;
+            "
+          >
+            {{ recordsRun?.name || '测试运行' }}
+          </span>
+        </el-tooltip>
         <span class="spacer"></span>
         <!-- Same branch as the live badge above: the label used to be a
              hardcoded 实测, so a sim-engine run was tagged as measured.

@@ -28,25 +28,32 @@
       >
         <div class="prov-top">
           <span class="led"></span>
-          <b class="prov-name" :title="provider.name">{{ provider.name }}</b>
+          <el-tooltip :content="provider.name" placement="top">
+            <b class="prov-name">{{ provider.name }}</b>
+          </el-tooltip>
           <span class="spacer"></span>
-          <el-button size="small" circle @click="$emit('edit-provider', provider.id)" title="编辑">
-            <el-icon><Edit /></el-icon>
-          </el-button>
-          <el-button
-            size="small"
-            circle
-            type="danger"
-            @click="$emit('del-provider', provider.id)"
-            title="删除"
-          >
-            <el-icon><Delete /></el-icon>
-          </el-button>
+          <el-tooltip content="编辑" placement="top">
+            <el-button size="small" circle @click="$emit('edit-provider', provider.id)">
+              <el-icon><Edit /></el-icon>
+            </el-button>
+          </el-tooltip>
+          <el-tooltip content="删除" placement="top">
+            <el-button
+              size="small"
+              circle
+              type="danger"
+              @click="$emit('del-provider', provider.id)"
+            >
+              <el-icon><Delete /></el-icon>
+            </el-button>
+          </el-tooltip>
         </div>
 
-        <div class="prov-url mono" :title="provider.baseUrl">
-          {{ provider.kind === 'sim' ? '内置离线引擎 · 无需网络 · 虚拟时钟 ×3' : provider.baseUrl }}
-        </div>
+        <el-tooltip :content="provider.baseUrl" placement="top">
+          <div class="prov-url mono">
+            {{ provider.kind === 'sim' ? '内置离线引擎 · 无需网络 · 虚拟时钟 ×3' : provider.baseUrl }}
+          </div>
+        </el-tooltip>
 
         <div class="prov-actions">
           <el-button
@@ -84,25 +91,24 @@
         </div>
 
         <div v-if="provider.models.length" class="model-list">
-          <div
-            v-for="model in filteredModels(provider)"
-            :key="model"
-            class="model-item"
-            :class="{
-              active:
-                props.selection.providerId === provider.id && props.selection.modelId === model,
-            }"
-            @click="$emit('pick-model', provider.id, model)"
-            :title="model"
-          >
-            <span class="model-name">{{ model }}</span>
-            <el-icon
-              v-if="props.selection.providerId === provider.id && props.selection.modelId === model"
-              class="check-icon"
+          <el-tooltip v-for="model in filteredModels(provider)" :key="model" :content="model" placement="top">
+            <div
+              class="model-item"
+              :class="{
+                active:
+                  props.selection.providerId === provider.id && props.selection.modelId === model,
+              }"
+              @click="$emit('pick-model', provider.id, model)"
             >
-              <Check />
-            </el-icon>
-          </div>
+              <span class="model-name">{{ model }}</span>
+              <el-icon
+                v-if="props.selection.providerId === provider.id && props.selection.modelId === model"
+                class="check-icon"
+              >
+                <Check />
+              </el-icon>
+            </div>
+          </el-tooltip>
         </div>
         <div v-if="provider.models.length && !filteredModels(provider).length" class="hint">
           无匹配模型

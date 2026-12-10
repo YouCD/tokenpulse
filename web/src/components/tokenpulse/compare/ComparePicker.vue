@@ -74,28 +74,16 @@
 import { reactive, computed } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Switch, Plus, CircleClose, ArrowRight } from '@element-plus/icons-vue'
-import { formatStamp, scenarioShort } from '../format'
+import { formatStamp } from '../format'
 import { useTokenPulseStore, type Run } from '../store'
 
 const store = useTokenPulseStore()
 
-/** Chip tooltip: 测试时间 + the run's scenarios. Scenarios come from
- *  config.scenarios first (the declared set, stable mid-run), falling back to
- *  observed rows — same precedence as the runcard tags in the results view.
- *  The chip itself doesn't show scenarios, so the hover is the only place a
- *  multi-scenario run says so before it's picked. */
-function runScenariosOf(run: Run): string[] {
-  const declared = (run.config as any)?.scenarios
-  if (Array.isArray(declared) && declared.length) return declared
-  const seen = new Set<string>()
-  for (const r of (run.rows || []) as any[]) if (r.scenario) seen.add(r.scenario)
-  return [...seen]
-}
-
+/** Chip tooltip: just the timestamp. The scenario used to be listed here too,
+ *  but the picker's scenario switch now filters the chips, so every visible
+ *  chip already belongs to the selected scenario — repeating it was noise. */
 function tooltipOf(run: Run): string {
-  const scens = runScenariosOf(run).map(scenarioShort)
-  const base = '测试时间 ' + formatStamp(run.createdAt)
-  return scens.length ? `${base} · 场景：${scens.join('、')}` : base
+  return formatStamp(run.createdAt)
 }
 
 const props = defineProps<{

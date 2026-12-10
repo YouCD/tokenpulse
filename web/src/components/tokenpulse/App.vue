@@ -15,15 +15,17 @@
     <!-- Navigation -->
     <el-header class="nav">
       <div class="nav-in">
-        <div class="logo" @click="switchView('bench')" title="回到测速台">
-          <div class="logo-mark">
-            <el-icon><Lightning /></el-icon>
+        <el-tooltip content="回到测速台" placement="bottom">
+          <div class="logo" @click="switchView('bench')">
+            <div class="logo-mark">
+              <el-icon><Lightning /></el-icon>
+            </div>
+            <div>
+              <div class="logo-word">TOKEN<b>PULSE</b></div>
+              <div class="logo-sub">LLM INFERENCE BENCH · 推理测速台</div>
+            </div>
           </div>
-          <div>
-            <div class="logo-word">TOKEN<b>PULSE</b></div>
-            <div class="logo-sub">LLM INFERENCE BENCH · 推理测速台</div>
-          </div>
-        </div>
+        </el-tooltip>
 
         <el-tabs v-model="currentView" class="nav-tabs" @tab-change="handleTabChange">
           <el-tab-pane label="测速台" name="bench">
@@ -53,14 +55,14 @@
         </el-tabs>
 
         <div class="nav-right">
-          <el-button
-            class="theme-toggle"
-            circle
-            :title="theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'"
-            @click="toggleTheme"
+          <el-tooltip
+            :content="theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'"
+            placement="bottom"
           >
-            <el-icon><Sunny v-if="theme === 'dark'" /><Moon v-else /></el-icon>
-          </el-button>
+            <el-button class="theme-toggle" circle @click="toggleTheme">
+              <el-icon><Sunny v-if="theme === 'dark'" /><Moon v-else /></el-icon>
+            </el-button>
+          </el-tooltip>
 
           <el-button
             v-if="liveActive"

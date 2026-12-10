@@ -505,15 +505,22 @@ body {
   color: var(--dim);
 }
 
-/* Tooltip */
-.el-tooltip__popper {
+/* Tooltip
+
+   EP 2.x renders tooltips as .el-popper.is-dark (effect="dark" is the
+   default), whose background is var(--el-popper-bg-color-dark) =
+   var(--el-text-color-primary) — in this theme that is the *text* ink, so
+   dark mode produced a near-white bubble with dark text and light mode a
+   dark bubble: inverted on both. Restyle against the palette's overlay /
+   ink / line vars instead so the popup follows the active theme. (The old
+   .el-tooltip__popper rules here targeted a class EP 2.x never emits.) */
+.el-popper.is-dark {
   background: var(--overlay);
-  border: 1px solid var(--line2);
-  border-radius: 9px;
+  border-color: var(--line2);
   color: var(--ink);
 }
 
-.el-tooltip__popper .el-popper__arrow::before {
+.el-popper.is-dark .el-popper__arrow::before {
   background: var(--overlay);
   border-color: var(--line2);
 }
