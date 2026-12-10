@@ -1,0 +1,378 @@
+package bench
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"tokenpulse/internal/models"
+
+	"github.com/go-resty/resty/v2"
+)
+
+// maxPreviewBytes caps the generated-output preview sent to the frontend.
+// 1600 bytes ≈ 400 runes in the worst case (4 bytes per rune). Truncation
+// snaps back to a UTF-8 rune boundary so multi-byte characters stay intact,
+// and it is O(1) (at most 3 backsteps) so it is safe to run per token.
+const maxPreviewBytes = 1600
+
+// Sentinel errors for request failures
+var (
+	ErrUnexpectedHTTPStatus = errors.New("unexpected HTTP status")
+	ErrEmptyOutput          = errors.New("empty output")
+)
+
+// RequestParams holds the parameters for a single benchmark request
+type RequestParams struct {
+	Model        string
+	Messages     []Message
+	MaxTokens    int
+	Temperature  float64
+	Scenario     string
+	Ctx          int
+	Conc         int
+	ReqI         int
+	Rep          int
+	Prime        bool                 // warmup/probe request
+	Quiet        bool                 // suppress tick events
+	OnPreview    func(preview string) // Streaming preview callback (invoked as tokens arrive)
+	OnFirstToken func(ttftMs float64) // Invoked once when the first token (content or reasoning) arrives
+}
+
+// Message represents a chat message in the OpenAI format
+type Message struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+// RequestResult is the timing and usage data from a single request.
+//
+// It is an alias for the wire type rather than a separate struct: the engine,
+// the SSE point events, the persistence layer and the frontend all share one
+// definition, so matrix.go can hand results straight to models.Point instead
+// of copying field by field (a copy is a place to silently drop a field).
+type RequestResult = models.RequestResult
+
+// BenchmarkClient wraps the HTTP client for benchmark requests
+type BenchmarkClient struct {
+	client *resty.Client
+}
+
+// NewBenchmarkClient creates a new benchmark client
+func NewBenchmarkClient(baseURL, apiKey string, timeout time.Duration) *BenchmarkClient {
+	client := resty.New()
+	client.SetBaseURL(baseURL)
+	client.SetTimeout(timeout)
+	client.SetHeader("Content-Type", "application/json")
+
+	if apiKey != "" {
+		client.SetAuthToken(apiKey)
+	}
+
+	return &BenchmarkClient{
+		client: client,
+	}
+}
+
+// streamState accumulates timing and content data while consuming an SSE stream
+type streamState struct {
+	firstTime      time.Time
+	lastTime       time.Time
+	textLen        int
+	reasonLen      int
+	usage          map[string]any
+	finishReason   string
+	previewContent strings.Builder
+	previewReason  strings.Builder
+}
+
+// One executes a single benchmark request and returns timing + usage data
+func (bc *BenchmarkClient) One(ctx context.Context, params RequestParams) (*RequestResult, error) {
+	result := &RequestResult{
+		ReqI: params.ReqI,
+	}
+
+	// Start timing
+	startTime := time.Now()
+	result.StartAbs = float64(startTime.UnixNano()) / 1e9
+
+	// Make the streaming request
+	resp, err := bc.client.R().
+		SetContext(ctx).
+		SetBody(buildPayload(params)).
+		SetDoNotParseResponse(true). // We need raw streaming access
+		Post("/chat/completions")
+
+	if err != nil {
+		result.Err = fmt.Sprintf("request failed: %v", err)
+		return result, fmt.Errorf("request failed: %w", err)
+	}
+
+	if resp.StatusCode() != 200 {
+		body, _ := io.ReadAll(resp.RawBody())
+		result.Err = fmt.Sprintf("HTTP %d: %s", resp.StatusCode(), string(body)[:min(len(body), 200)])
+		return result, fmt.Errorf("%w: %d", ErrUnexpectedHTTPStatus, resp.StatusCode())
+	}
+
+	defer func() { _ = resp.RawBody().Close() }()
+
+	// Parse SSE stream and finalize metrics
+	st, err := bc.consumeStream(ctx, params, startTime, resp.RawBody())
+	if err != nil {
+		result.Err = "context cancelled"
+		return result, err
+	}
+	finalizeResult(st, startTime, result)
+
+	// Check for empty output (server failure indicator)
+	if st.firstTime.IsZero() {
+		result.Err = "empty output (no content or reasoning tokens received)"
+		return result, ErrEmptyOutput
+	}
+
+	return result, nil
+}
+
+// buildPayload constructs the OpenAI chat-completions request payload
+func buildPayload(params RequestParams) map[string]any {
+	payload := map[string]any{
+		"model":    params.Model,
+		"messages": params.Messages,
+		"stream":   true,
+		"stream_options": map[string]any{
+			"include_usage": true,
+		},
+		"max_tokens": params.MaxTokens,
+	}
+
+	if params.Temperature > 0 {
+		payload["temperature"] = params.Temperature
+	}
+
+	return payload
+}
+
+// applyDelta merges a chunk delta into the stream state and reports whether
+// any visible (content or reasoning) text arrived.
+func applyDelta(delta map[string]any, st *streamState) bool {
+	hasContent := false
+	if content, ok := delta["content"].(string); ok && content != "" {
+		st.textLen += len(content)
+		st.previewContent.WriteString(content)
+		hasContent = true
+	}
+	// Support both "reasoning" and "reasoning_content" fields
+	if reasoning, ok := delta["reasoning"].(string); ok && reasoning != "" {
+		st.reasonLen += len(reasoning)
+		st.previewReason.WriteString(reasoning)
+		hasContent = true
+	}
+	if reasoningContent, ok := delta["reasoning_content"].(string); ok && reasoningContent != "" {
+		st.reasonLen += len(reasoningContent)
+		st.previewReason.WriteString(reasoningContent)
+		hasContent = true
+	}
+	return hasContent
+}
+
+// finalizeResult computes TTFT/decode metrics from the stream state into result
+func finalizeResult(st *streamState, startTime time.Time, result *RequestResult) {
+	// First-token timing (milliseconds since request start)
+	if !st.firstTime.IsZero() {
+		result.FirstAbs = float64(st.firstTime.UnixNano()) / 1e9
+		result.TTFT = st.firstTime.Sub(startTime).Seconds() * 1000 // milliseconds
+	}
+	if !st.lastTime.IsZero() {
+		result.LastAbs = float64(st.lastTime.UnixNano()) / 1e9
+	}
+	result.FinishReason = st.finishReason
+
+	// Build the trimmed preview of the generated output (prefer visible content,
+	// fall back to reasoning text for reasoning-only models).
+	preview := st.previewContent.String()
+	if preview == "" {
+		preview = st.previewReason.String()
+	}
+	result.Preview = trimPreview(preview)
+
+	// Calculate decode window and speed
+	if !st.firstTime.IsZero() && !st.lastTime.IsZero() {
+		result.DecodeWindow = st.lastTime.Sub(st.firstTime).Seconds() * 1000 // milliseconds
+
+		outTokens := 0
+		// Extract token counts from usage or estimate
+		if st.usage != nil {
+			if pt, ok := st.usage["prompt_tokens"].(float64); ok {
+				result.PromptTokens = int(pt)
+				result.UsageReal = true
+			}
+			if ct, ok := st.usage["completion_tokens"].(float64); ok {
+				outTokens = int(ct)
+				result.UsageReal = true
+			}
+		}
+
+		// Fallback: estimate based on character count (rough heuristic)
+		if !result.UsageReal {
+			outTokens = (st.textLen + st.reasonLen) / 4 // ~4 chars per token estimate
+		}
+
+		result.OutTokens = outTokens
+
+		if result.DecodeWindow > 0 {
+			result.DecodeSpeed = float64(outTokens) / (result.DecodeWindow / 1000)
+		}
+	}
+}
+
+// trimPreview truncates s to maxPreviewBytes, snapping back to a UTF-8 rune
+// boundary so multi-byte characters are never split. It is O(1) (at most 3
+// backsteps), making it safe to call on every streamed token.
+func trimPreview(s string) string {
+	if len(s) <= maxPreviewBytes {
+		return s
+	}
+	cut := maxPreviewBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "…"
+}
+
+// MeasureRTT measures the network RTT baseline using GET /models.
+//
+// The path is relative to the base URL, which by convention already ends in
+// /v1 (see the ProviderDialog placeholder and One()'s "/chat/completions").
+// Prefixing "/v1" here as well produced /v1/v1/models, which every gateway
+// answers with 404 — so the probe silently measured nothing and every run
+// reported a failed baseline.
+func (bc *BenchmarkClient) MeasureRTT(ctx context.Context, samples int) float64 {
+	if samples <= 0 {
+		samples = 5
+	}
+
+	var minRTT = 1e9
+
+	for range samples {
+		if ctx.Err() != nil {
+			break
+		}
+
+		start := time.Now()
+		resp, err := bc.client.R().
+			SetContext(ctx).
+			Get("/models")
+
+		if err != nil || resp.StatusCode() != 200 {
+			continue
+		}
+
+		rtt := time.Since(start).Seconds()
+		if rtt < minRTT {
+			minRTT = rtt
+		}
+	}
+
+	if minRTT == 1e9 {
+		return 0 // Measurement failed
+	}
+
+	return minRTT
+}
+
+// consumeStream reads the SSE stream, filling in streamState. It returns an
+// error only when the context is cancelled mid-stream.
+func (bc *BenchmarkClient) consumeStream(
+	ctx context.Context,
+	params RequestParams,
+	startTime time.Time,
+	body io.Reader,
+) (*streamState, error) {
+	stream := bufio.NewScanner(body)
+	stream.Buffer(make([]byte, 0, 64*1024), 1024*1024) // 1MB max line size
+
+	st := &streamState{}
+
+	for stream.Scan() {
+		select {
+		case <-ctx.Done():
+			return st, fmt.Errorf("stream aborted: %w", ctx.Err())
+		default:
+		}
+
+		line := stream.Text()
+		if !strings.HasPrefix(line, "data: ") {
+			continue
+		}
+
+		data := strings.TrimPrefix(line, "data: ")
+		if data == "[DONE]" {
+			break
+		}
+
+		var chunk map[string]any
+		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
+			continue // Skip malformed chunks
+		}
+
+		now := time.Now()
+
+		// Extract usage (usually in final chunk)
+		if u, ok := chunk["usage"].(map[string]any); ok && len(u) > 0 {
+			st.usage = u
+		}
+
+		// Extract content/reasoning deltas
+		choices, ok := chunk["choices"].([]any)
+		if !ok || len(choices) == 0 {
+			continue
+		}
+
+		choice, ok := choices[0].(map[string]any)
+		if !ok {
+			continue
+		}
+
+		delta, ok := choice["delta"].(map[string]any)
+		if !ok {
+			continue
+		}
+
+		hasContent := applyDelta(delta, st)
+
+		if hasContent {
+			if st.firstTime.IsZero() {
+				st.firstTime = now
+				if params.OnFirstToken != nil {
+					params.OnFirstToken(now.Sub(startTime).Seconds() * 1000) // milliseconds
+				}
+			}
+			st.lastTime = now
+		}
+
+		// Stream every token to the frontend in real time. The callback ends in a
+		// non-blocking channel send (MatrixRunner.emitEvent), so this never blocks
+		// the measurement loop; crowded previews are dropped at the channel level
+		// instead of result events.
+		if params.OnPreview != nil && hasContent {
+			pv := st.previewContent.String()
+			if pv == "" {
+				pv = st.previewReason.String()
+			}
+			params.OnPreview(trimPreview(pv))
+		}
+
+		// Extract finish reason
+		if fr, ok := choice["finish_reason"].(string); ok && fr != "" {
+			st.finishReason = fr
+		}
+	}
+
+	return st, nil
+}

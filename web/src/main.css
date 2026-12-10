@@ -1,0 +1,789 @@
+/* TokenPulse Main CSS */
+/* Global styles for the application */
+
+@import './components/tokenpulse/tokenpulse.css';
+
+/* ============================== Element Plus Theme Overrides ============================== */
+
+/* Dark theme for Element Plus components */
+:root {
+  --el-color-primary: #22d3ee;
+  --el-color-success: #a3e635;
+  --el-color-warning: #fbbf24;
+  --el-color-danger: #fb7185;
+  --el-color-info: #60a5fa;
+
+  --el-bg-color: #0d1526;
+  --el-bg-color-overlay: #16223a;
+  --el-border-color: #1c2a45;
+  --el-border-color-hover: #2b3f63;
+
+  --el-text-color-primary: #e9f1ff;
+  --el-text-color-regular: #8fa3c8;
+  --el-text-color-secondary: #6b7fa3;
+  --el-text-color-placeholder: #6b7fa3;
+
+  --el-fill-color-blank: #0a0f1d;
+  --el-fill-color-light: #121c31;
+  --el-fill-color-lighter: #16223a;
+
+  --el-box-shadow: var(--card-shadow);
+  --el-box-shadow-light: 0 4px 12px rgba(0, 0, 0, 0.3);
+}
+
+/* ============================== Global Resets ============================== */
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  background: var(--bg0);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-x: hidden;
+  min-height: 100vh;
+}
+
+/* ============================== Element Plus Component Overrides ============================== */
+
+/* Tabs */
+.el-tabs__nav-wrap {
+  margin-bottom: 0;
+}
+
+.el-tabs__nav {
+  background: var(--nav-glass);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 4px;
+}
+
+.el-tabs__item {
+  padding: 7px 14px;
+  border-radius: 9px;
+  color: var(--dim);
+  font-size: 13px;
+  font-weight: 500;
+  border: 1px solid transparent;
+  transition: all 0.18s;
+}
+
+.el-tabs__item:hover {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--cyan) 6%, transparent);
+}
+
+.el-tabs__item.is-active {
+  color: var(--cyan);
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  position: relative;
+}
+
+/* Active tab indicator: bright underline instead of a box */
+.el-tabs__item.is-active::after {
+  content: '';
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--cyan);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--cyan) 55%, transparent);
+}
+
+.el-tabs__active-bar {
+  display: none;
+}
+
+/* Cards */
+.el-card {
+  background: var(--panel-grad);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  box-shadow: var(--card-shadow);
+}
+
+.el-card__header {
+  padding: 18px 18px 0;
+  border-bottom: none;
+}
+
+.el-card__body {
+  padding: 0 18px 18px;
+}
+
+/* Tables */
+.el-table {
+  background: transparent;
+  color: var(--ink);
+}
+
+.el-table th.el-table__cell {
+  background: var(--surface2);
+  color: var(--dim);
+  font-family: var(--mono);
+  font-size: 9px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  border-bottom: 1px solid var(--line2);
+}
+
+.el-table td.el-table__cell {
+  border-top: 1px solid var(--soft-line);
+}
+
+.el-table__row:hover > td.el-table__cell {
+  background: color-mix(in srgb, var(--cyan) 4.5%, transparent) !important;
+}
+
+.el-table__row--striped td.el-table__cell {
+  background: var(--striped);
+}
+
+/* Buttons */
+.el-button {
+  border-radius: 10px;
+  font-weight: 500;
+  transition: all 0.16s;
+}
+
+.el-button--primary {
+  background: linear-gradient(135deg, #22d3ee, #4f8dff);
+  border: none;
+  color: #041018;
+  font-weight: 700;
+  box-shadow: 0 4px 22px color-mix(in srgb, var(--cyan) 35%, transparent);
+}
+
+.el-button--primary:hover {
+  filter: brightness(1.12);
+  transform: translateY(-1px);
+  box-shadow: 0 6px 28px color-mix(in srgb, var(--cyan) 50%, transparent);
+}
+
+.el-button--danger {
+  background: linear-gradient(135deg, #fb7185, #fb923c);
+  border: none;
+  color: #210608;
+  font-weight: 700;
+  box-shadow: 0 4px 22px rgba(251, 113, 133, 0.35);
+}
+
+.el-button--danger:hover {
+  filter: brightness(1.1);
+}
+
+/* Dark-theme the plain (type-less) EP buttons via CSS vars on the
+   component class (EP defines these vars on .el-button, not :root),
+   so hover/focus never flash the default light-blue */
+.el-button {
+  --el-button-bg-color: var(--btn-bg);
+  --el-button-border-color: var(--line2);
+  --el-button-text-color: var(--ink);
+  --el-button-hover-bg-color: color-mix(in srgb, var(--cyan) 8%, transparent);
+  --el-button-hover-border-color: color-mix(in srgb, var(--cyan) 55%, transparent);
+  --el-button-hover-text-color: var(--cyan);
+  --el-button-active-bg-color: color-mix(in srgb, var(--cyan) 14%, transparent);
+  --el-button-active-border-color: color-mix(in srgb, var(--cyan) 70%, transparent);
+  --el-button-active-text-color: var(--cyan);
+}
+
+.el-button--primary {
+  --el-button-hover-bg-color: #35dcf5;
+  --el-button-hover-border-color: transparent;
+  --el-button-hover-text-color: #041018;
+}
+
+.el-button--danger {
+  --el-button-hover-bg-color: #fb8296;
+  --el-button-hover-border-color: transparent;
+  --el-button-hover-text-color: #210608;
+}
+
+.el-button--default {
+  border: 1px solid var(--line2);
+  background: var(--btn-bg);
+  color: var(--ink);
+}
+
+.el-button--default:hover {
+  border-color: color-mix(in srgb, var(--cyan) 55%, transparent);
+  color: var(--cyan);
+  background: color-mix(in srgb, var(--cyan) 7%, transparent);
+}
+
+/* Forms */
+.el-form-item__label {
+  color: var(--dim);
+  font-size: 11px;
+  letter-spacing: 0.05em;
+  font-weight: 500;
+}
+
+.el-input__wrapper {
+  background: var(--inp-bg);
+  border: 1px solid var(--line2);
+  border-radius: 10px;
+  box-shadow: none;
+}
+
+.el-input__wrapper:hover {
+  border-color: var(--line2);
+}
+
+.el-input__wrapper.is-focus {
+  /* Keep the same subtle border as the resting state — no cyan ring.
+     EP adds its own inset shadow on focus; both are neutralised here. */
+  border-color: var(--line2);
+  box-shadow: none;
+}
+
+/* el-select (EP ≥ 2.5) renders .el-select__wrapper, NOT .el-input__wrapper.
+   Match the custom input look: dark fill, subtle border, no cyan focus ring. */
+.el-select__wrapper {
+  background: var(--inp-bg);
+  border: 1px solid var(--line2);
+  border-radius: 10px;
+  box-shadow: none;
+}
+
+.el-select__wrapper.is-hovering,
+.el-select__wrapper.is-focused {
+  border-color: var(--line2);
+  box-shadow: none;
+}
+
+/* No browser focus outline / EP focus ring on the select box */
+.el-select__wrapper:focus,
+.el-select__wrapper:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+/* The filterable select renders a native <input> inside the wrapper;
+   Chrome paints its focus ring on click for text inputs, so kill it. */
+.el-select__input,
+.el-select__input:focus,
+.el-select__input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.el-input__inner {
+  color: var(--ink);
+  font-family: var(--sans);
+}
+
+.el-input__inner::placeholder {
+  color: var(--faint);
+}
+
+.el-select .el-input__wrapper {
+  background: var(--inp-bg);
+}
+
+.el-select-dropdown {
+  background: var(--surface2);
+  border: 1px solid var(--line2);
+  border-radius: 10px;
+  padding: 4px;
+  box-shadow: var(--shadow-pop);
+}
+
+.el-select-dropdown__item {
+  color: var(--ink);
+  font-size: 12px;
+  font-family: var(--mono);
+  height: 30px;
+  line-height: 30px;
+  padding: 0 10px;
+  border-radius: 6px;
+  transition:
+    background 0.12s,
+    color 0.12s;
+}
+
+.el-select-dropdown__item:hover {
+  background: color-mix(in srgb, var(--cyan) 6%, transparent);
+}
+
+.el-select-dropdown__item.is-selected {
+  color: var(--cyan);
+  background: color-mix(in srgb, var(--cyan) 10%, transparent);
+  font-weight: 600;
+}
+
+/* Dark-theme dropdown poppers (el-select / el-dropdown / tooltips) */
+.el-popper.is-light {
+  background: var(--surface2);
+  border-color: var(--line2);
+  color: var(--ink);
+  border-radius: 10px;
+}
+.el-popper.is-light .el-popper__arrow::before {
+  background: var(--surface2);
+  border-color: var(--line2);
+}
+.el-dropdown-menu {
+  background: transparent;
+}
+.el-dropdown-menu {
+  border-radius: 10px;
+  padding: 4px;
+}
+.el-dropdown-menu__item {
+  color: var(--ink);
+  font-size: 12px;
+  font-family: var(--mono);
+  border-radius: 6px;
+  margin: 1px 0;
+}
+.el-dropdown-menu__item:not(.is-disabled):hover {
+  background: color-mix(in srgb, var(--cyan) 8%, transparent);
+  color: var(--cyan);
+}
+.el-dropdown-menu__item.is-disabled {
+  color: var(--faint);
+}
+.el-dropdown-menu__item.divided,
+.el-dropdown-menu__item--divided {
+  border-color: var(--line);
+}
+
+/* Tags */
+.el-tag {
+  border-radius: 6px;
+  font-family: var(--mono);
+  font-size: 10px;
+  padding: 2px 8px;
+  letter-spacing: 0.05em;
+}
+
+/* Every type is one rule driven by --tag-c, so text, background and border can
+   never drift apart, and a component retints a type by overriding --tag-c alone
+   (see .prog-chips) without restating the other two properties.
+
+   This replaces rgba() literals that hard-coded the dark-theme palette into
+   background/border while the text colour followed var(--X) — so under
+   [data-theme="light"] the text and the tint came from two different colours.
+   It also adds --primary, which was missing: an el-tag--primary fell back to
+   Element Plus' own border while every other type got the 1px solid below,
+   leaving different border widths on tags sitting on the same row. */
+.el-tag--info {
+  --tag-c: var(--info);
+  color: var(--tag-c);
+  background: color-mix(in srgb, var(--tag-c) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--tag-c) 30%, transparent);
+}
+
+.el-tag--success {
+  --tag-c: var(--teal);
+  color: var(--tag-c);
+  background: color-mix(in srgb, var(--tag-c) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--tag-c) 30%, transparent);
+}
+
+.el-tag--warning {
+  --tag-c: var(--warn);
+  color: var(--tag-c);
+  background: color-mix(in srgb, var(--tag-c) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--tag-c) 30%, transparent);
+}
+
+.el-tag--danger {
+  --tag-c: var(--err);
+  color: var(--tag-c);
+  background: color-mix(in srgb, var(--tag-c) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--tag-c) 30%, transparent);
+}
+
+.el-tag--primary {
+  --tag-c: var(--cyan);
+  color: var(--tag-c);
+  background: color-mix(in srgb, var(--tag-c) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--tag-c) 30%, transparent);
+}
+
+/* Progress */
+.el-progress-bar__outer {
+  background: var(--line);
+  border-radius: 3px;
+}
+
+.el-progress-bar__inner {
+  background: linear-gradient(90deg, var(--cyan), var(--green));
+  box-shadow: 0 0 10px color-mix(in srgb, var(--cyan) 60%, transparent);
+}
+
+/* Slider */
+.el-slider__runway {
+  background: linear-gradient(90deg, var(--cyan) var(--fill, 40%), var(--line2) var(--fill, 40%));
+  height: 5px;
+  border-radius: 3px;
+}
+
+.el-slider__bar {
+  background: var(--cyan);
+  height: 5px;
+  border-radius: 3px;
+}
+
+.el-slider__button {
+  width: 17px;
+  height: 17px;
+  border: 3px solid var(--cyan);
+  background: #e9f1ff;
+  box-shadow: 0 0 12px color-mix(in srgb, var(--cyan) 60%, transparent);
+}
+
+/* Drawer */
+.el-drawer {
+  background: var(--drawer-grad);
+  border-left: 1px solid var(--line2);
+}
+
+.el-drawer__header {
+  background: transparent;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink);
+  margin-bottom: 0;
+  padding: 16px 18px;
+}
+
+.el-drawer__body {
+  padding: 18px;
+}
+
+/* Message Box */
+.el-message-box {
+  background: var(--panel-grad);
+  border: 1px solid var(--line2);
+  border-radius: 16px;
+}
+
+.el-message-box__title {
+  color: var(--ink);
+  font-family: var(--disp);
+}
+
+.el-message-box__content {
+  color: var(--dim);
+}
+
+/* Dialog */
+.el-dialog {
+  background: var(--panel-grad);
+  border: 1px solid var(--line2);
+  border-radius: 16px;
+}
+
+.el-dialog__header {
+  border-bottom: 1px solid var(--line);
+  padding: 16px 18px;
+}
+
+.el-dialog__title {
+  color: var(--ink);
+  font-family: var(--disp);
+}
+
+.el-dialog__body {
+  padding: 18px;
+  color: var(--dim);
+}
+
+/* Tooltip */
+.el-tooltip__popper {
+  background: var(--overlay);
+  border: 1px solid var(--line2);
+  border-radius: 9px;
+  color: var(--ink);
+}
+
+.el-tooltip__popper .el-popper__arrow::before {
+  background: var(--overlay);
+  border-color: var(--line2);
+}
+
+/* Checkbox */
+.el-checkbox__inner {
+  background: var(--inp-bg);
+  border: 1.5px solid var(--line2);
+  border-radius: 5px;
+}
+
+.el-checkbox__input.is-checked .el-checkbox__inner {
+  background: var(--cyan);
+  border-color: var(--cyan);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--cyan) 50%, transparent);
+}
+
+.el-checkbox__label {
+  color: var(--ink);
+}
+
+/* Switch */
+.el-switch {
+  width: 38px;
+  height: 21px;
+}
+
+.el-switch__core {
+  background: var(--line2);
+  border-radius: 12px;
+}
+
+.el-switch.is-checked .el-switch__core {
+  background: color-mix(in srgb, var(--cyan) 85%, transparent);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--cyan) 40%, transparent);
+}
+
+.el-switch__action {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: #8fa3c8;
+}
+
+.el-switch.is-checked .el-switch__action {
+  background: #041018;
+}
+
+/* Input Number */
+.el-input-number {
+  border: 1px solid var(--line2);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--inp-bg);
+}
+
+.el-input-number__decrease,
+.el-input-number__increase {
+  background: var(--inp-bg);
+  border-color: var(--line2);
+  color: var(--dim);
+}
+
+.el-input-number__decrease:hover,
+.el-input-number__increase:hover {
+  color: var(--cyan);
+  background: color-mix(in srgb, var(--cyan) 10%, transparent);
+}
+
+.el-input-number .el-input__wrapper {
+  background: transparent;
+  box-shadow: none;
+}
+
+.el-input-number .el-input__inner {
+  color: var(--cyan);
+  font-family: var(--mono);
+  font-size: 14px;
+  font-weight: 700;
+  text-align: center;
+}
+
+/* Radio Button — refined segmented pills (max_tokens etc.).
+   NOTE: EP's active rule is
+   .el-radio-button.is-active .el-radio-button__original-radio:not(:disabled)+.el-radio-button__inner
+   (specificity 0-5-0), so our overrides must match/exceed it. */
+.el-radio-button__inner {
+  background: var(--chip-bg);
+  border: 1px solid var(--line2);
+  color: var(--dim);
+  font-size: 11px;
+}
+
+/* max_tokens segmented control: separate pills, soft gradient active state */
+.max-tokens-radio {
+  display: inline-flex;
+  gap: 8px;
+}
+
+.max-tokens-radio .el-radio-button .el-radio-button__inner {
+  margin: 0;
+  padding: 7px 18px;
+  border-radius: 10px;
+  border: 1px solid var(--line2);
+  background: var(--chip-bg);
+  color: var(--dim);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  box-shadow: none !important;
+  transition:
+    border-color 0.15s,
+    color 0.15s,
+    background 0.15s,
+    box-shadow 0.15s;
+}
+
+.max-tokens-radio .el-radio-button .el-radio-button__inner:hover {
+  border-color: color-mix(in srgb, var(--cyan) 50%, transparent);
+  color: var(--cyan);
+}
+
+.max-tokens-radio
+  .el-radio-button.is-active
+  .el-radio-button__original-radio:not(:disabled)
+  + .el-radio-button__inner {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--cyan) 16%, transparent), rgba(79, 141, 255, 0.1));
+  border-color: var(--cyan);
+  color: var(--cyan);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--cyan) 15%, transparent) !important;
+}
+
+/* ============================== Utility Classes ============================== */
+
+.mono {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.num {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.dim {
+  color: var(--dim);
+}
+.faint {
+  color: var(--faint);
+}
+
+/* ============================== Responsive ============================== */
+
+@media (max-width: 1180px) {
+  .el-dialog {
+    width: 90% !important;
+  }
+}
+
+@media (max-width: 760px) {
+  .el-dialog {
+    width: 95% !important;
+    margin: 10px;
+  }
+
+  .el-drawer {
+    width: 100% !important;
+  }
+}
+/* ============================== ElMessage dark theme ============================== */
+
+.el-message {
+  background-color: var(--surface2);
+  border: 1px solid var(--line2);
+  border-radius: 10px;
+  box-shadow: var(--shadow-pop);
+  padding: 10px 16px;
+}
+
+.el-message .el-message__content {
+  color: var(--ink);
+  font-size: 12.5px;
+}
+
+.el-message .el-message__closeBtn {
+  color: var(--faint);
+}
+
+.el-message .el-message__closeBtn:hover {
+  color: var(--ink);
+}
+
+/* type-tinted borders; EP icon colors stay as accent */
+.el-message--success {
+  border-color: rgba(52, 211, 153, 0.45);
+}
+
+.el-message--warning {
+  border-color: rgba(251, 191, 36, 0.45);
+}
+
+.el-message--error {
+  border-color: rgba(248, 113, 113, 0.45);
+}
+
+.el-message--info {
+  border-color: color-mix(in srgb, var(--cyan) 45%, transparent);
+}
+
+/* ============================== Element Plus Light Theme ============================== */
+
+:root[data-theme='light'] {
+  --el-color-primary: #0891b2;
+  --el-color-success: #059669;
+  --el-color-warning: #d97706;
+  --el-color-danger: #e11d48;
+  --el-color-info: #2563eb;
+
+  --el-bg-color: #ffffff;
+  --el-bg-color-overlay: #ffffff;
+  --el-border-color: #e4e9f2;
+  --el-border-color-hover: #cfd8e6;
+
+  --el-text-color-primary: #1c2536;
+  --el-text-color-regular: #4b5871;
+  --el-text-color-secondary: #7d8aa0;
+  --el-text-color-placeholder: #7d8aa0;
+
+  --el-fill-color-blank: #ffffff;
+  --el-fill-color-light: #f7f9fc;
+  --el-fill-color-lighter: #f1f4fa;
+
+  --el-box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 10px 30px rgba(15, 23, 42, 0.08);
+  --el-box-shadow-light: 0 4px 12px rgba(15, 23, 42, 0.08);
+}
+
+/* Light-mode tint for table row hover / active tab (dark uses cyan alpha
+   which reads fine on both, but the glass nav needs a soft shadow) */
+:root[data-theme='light'] .el-tabs__nav {
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
+}
+
+/* Gradient CTAs: deeper, saturated gradients with white ink read better
+   on light surfaces than the dark-theme neon fills */
+:root[data-theme='light'] .el-button--primary {
+  background: linear-gradient(135deg, #0891b2, #2563eb);
+  color: #ffffff;
+  box-shadow: 0 4px 16px rgba(8, 145, 178, 0.28);
+}
+
+:root[data-theme='light'] .el-button--primary:hover {
+  box-shadow: 0 6px 20px rgba(8, 145, 178, 0.36);
+}
+
+:root[data-theme='light'] .el-button--primary .el-icon,
+:root[data-theme='light'] .el-button--primary {
+  --el-button-hover-text-color: #ffffff;
+}
+
+:root[data-theme='light'] .el-button--danger {
+  background: linear-gradient(135deg, #e11d48, #ea580c);
+  color: #ffffff;
+  box-shadow: 0 4px 16px rgba(225, 29, 72, 0.25);
+}
+
+/* Circle icon-only danger buttons (provider cards, list rows) read as
+   loud solid blobs on light surfaces — switch to a soft tint ghost */
+:root[data-theme='light'] .el-button.is-circle.el-button--danger {
+  background: rgba(225, 29, 72, 0.08);
+  color: #e11d48;
+  box-shadow: none;
+}
+
+:root[data-theme='light'] .el-button.is-circle.el-button--danger:hover {
+  background: rgba(225, 29, 72, 0.16);
+  color: #be123c;
+}
