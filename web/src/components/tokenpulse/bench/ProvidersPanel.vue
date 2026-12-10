@@ -30,12 +30,7 @@
           <span class="led"></span>
           <b class="prov-name" :title="provider.name">{{ provider.name }}</b>
           <span class="spacer"></span>
-          <el-button
-            size="small"
-            circle
-            @click="$emit('edit-provider', provider.id)"
-            title="编辑"
-          >
+          <el-button size="small" circle @click="$emit('edit-provider', provider.id)" title="编辑">
             <el-icon><Edit /></el-icon>
           </el-button>
           <el-button
@@ -50,11 +45,7 @@
         </div>
 
         <div class="prov-url mono" :title="provider.baseUrl">
-          {{
-            provider.kind === 'sim'
-              ? '内置离线引擎 · 无需网络 · 虚拟时钟 ×3'
-              : provider.baseUrl
-          }}
+          {{ provider.kind === 'sim' ? '内置离线引擎 · 无需网络 · 虚拟时钟 ×3' : provider.baseUrl }}
         </div>
 
         <div class="prov-actions">
@@ -99,18 +90,14 @@
             class="model-item"
             :class="{
               active:
-                props.selection.providerId === provider.id &&
-                props.selection.modelId === model,
+                props.selection.providerId === provider.id && props.selection.modelId === model,
             }"
             @click="$emit('pick-model', provider.id, model)"
             :title="model"
           >
             <span class="model-name">{{ model }}</span>
             <el-icon
-              v-if="
-                props.selection.providerId === provider.id &&
-                props.selection.modelId === model
-              "
+              v-if="props.selection.providerId === provider.id && props.selection.modelId === model"
               class="check-icon"
             >
               <Check />

@@ -13,9 +13,7 @@
           size="small"
         >
           {{
-            live.run?.providerKind === 'sim'
-              ? '模拟引擎 · 3× 加速回放'
-              : '实测 · OpenAI 兼容流式'
+            live.run?.providerKind === 'sim' ? '模拟引擎 · 3× 加速回放' : '实测 · OpenAI 兼容流式'
           }}
         </el-tag>
         <el-tag
@@ -125,8 +123,10 @@
     <div class="prog-row">
       <el-progress :percentage="progressPct" :show-text="false" class="prog-track" />
       <span class="prog-text">
-        请求 {{ live.run?.rows.length || 0 }} / {{ totalExpected }}
-        · 第 {{ curRound }}/{{ live.run?.config.repeats || 1 }} 轮
+        请求 {{ live.run?.rows.length || 0 }} / {{ totalExpected }} · 第 {{ curRound }}/{{
+          live.run?.config.repeats || 1
+        }}
+        轮
       </span>
     </div>
 
@@ -142,7 +142,11 @@
           :type="getChipType(cell.scenario, cell.len)"
         >
           {{ cell.label
-          }}{{ getChipAvg(cell.scenario, cell.len) ? ` · ${formatTps(getChipAvg(cell.scenario, cell.len)!.decTps)}t/s` : '' }}
+          }}{{
+            getChipAvg(cell.scenario, cell.len)
+              ? ` · ${formatTps(getChipAvg(cell.scenario, cell.len)!.decTps)}t/s`
+              : ''
+          }}
         </el-tag>
       </div>
     </div>
@@ -274,8 +278,9 @@ const progressPct = computed(() =>
 
 function getChipType(scenario: string, len: number): 'primary' | 'success' | 'danger' | 'info' {
   const rows =
-    props.live.run?.rows.filter((r: Row) => r.len === len && (!scenario || r.scenario === scenario)) ||
-    []
+    props.live.run?.rows.filter(
+      (r: Row) => r.len === len && (!scenario || r.scenario === scenario),
+    ) || []
   if (!rows.length) return 'info'
 
   const expected = props.live.run?.config.repeats || 1

@@ -67,7 +67,7 @@ func TestLoadHistoryWithRuns(t *testing.T) {
 	}
 
 	resultsPath := filepath.Join(tempDir, runID+".json")
-	if err := os.WriteFile(resultsPath, data, 0644); err != nil {
+	if err := os.WriteFile(resultsPath, data, 0o644); err != nil {
 		t.Fatalf("Failed to write run file: %v", err)
 	}
 
@@ -120,7 +120,7 @@ func TestCompareRuns(t *testing.T) {
 		}
 
 		resultsPath := filepath.Join(tempDir, runID+".json")
-		if err := os.WriteFile(resultsPath, data, 0644); err != nil {
+		if err := os.WriteFile(resultsPath, data, 0o644); err != nil {
 			t.Fatalf("Failed to write run file: %v", err)
 		}
 	}
@@ -396,7 +396,7 @@ func TestCleanupOldRuns(t *testing.T) {
 		}
 
 		resultsPath := filepath.Join(tempDir, runID+".json")
-		if err := os.WriteFile(resultsPath, data, 0644); err != nil {
+		if err := os.WriteFile(resultsPath, data, 0o644); err != nil {
 			t.Fatalf("Failed to write run file: %v", err)
 		}
 
@@ -441,7 +441,7 @@ func TestGetLatestRun(t *testing.T) {
 		}
 
 		resultsPath := filepath.Join(tempDir, runID+".json")
-		if err := os.WriteFile(resultsPath, data, 0644); err != nil {
+		if err := os.WriteFile(resultsPath, data, 0o644); err != nil {
 			t.Fatalf("Failed to write run file: %v", err)
 		}
 

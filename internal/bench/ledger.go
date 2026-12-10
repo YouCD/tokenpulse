@@ -101,7 +101,7 @@ func (l Ledger) SaveLedger(path string) error {
 
 	// Atomic write: write to temp file, then rename
 	tmpPath := path + ".tmp"
-	if err := os.WriteFile(tmpPath, data, 0644); err != nil {
+	if err := os.WriteFile(tmpPath, data, 0o644); err != nil {
 		return fmt.Errorf("failed to write temp ledger file: %w", err)
 	}
 

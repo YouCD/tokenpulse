@@ -184,7 +184,8 @@ function drawIdleWaves(ctx: CanvasRenderingContext2D, w: number, h: number) {
   ctx.beginPath()
   for (let x = 0; x <= w; x += 4) {
     const y = waveY(x, 14, 0.011, 0.002, -0.9, 0.35, 4)
-    x === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)
+    if (x === 0) ctx.moveTo(x, y)
+    else ctx.lineTo(x, y)
   }
   ctx.strokeStyle = gradBack
   ctx.lineWidth = 1.2
@@ -194,7 +195,8 @@ function drawIdleWaves(ctx: CanvasRenderingContext2D, w: number, h: number) {
   ctx.beginPath()
   for (let x = 0; x <= w; x += 4) {
     const y = waveY(x, 20, 0.009, 0.0016, 1.1, 0.5, -6)
-    x === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)
+    if (x === 0) ctx.moveTo(x, y)
+    else ctx.lineTo(x, y)
   }
   ctx.strokeStyle = gradFront
   ctx.lineWidth = 1.6

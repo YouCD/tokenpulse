@@ -332,7 +332,7 @@ func TestLedgerCompatibility(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to marshal Python ledger: %v", err)
 	}
-	if err := os.WriteFile(tmpFile, data, 0644); err != nil {
+	if err := os.WriteFile(tmpFile, data, 0o644); err != nil {
 		t.Fatalf("Failed to write Python ledger: %v", err)
 	}
 

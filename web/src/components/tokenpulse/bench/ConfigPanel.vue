@@ -58,7 +58,11 @@
         <div v-if="!currentProviderModels.length" class="hint">
           <el-icon><InfoFilled /></el-icon>
           尚未加载模型列表，可直接输入模型 ID
-          <el-button v-if="currentProvider" size="small" @click="$emit('load-models', currentProvider.id)">
+          <el-button
+            v-if="currentProvider"
+            size="small"
+            @click="$emit('load-models', currentProvider.id)"
+          >
             立即加载
           </el-button>
         </div>
@@ -135,9 +139,8 @@
     </el-form>
 
     <div class="cfg-est">
-      {{ props.selection.scenarios.length }} 个场景 ×
-      {{ props.selection.lengths.length }} 个长度 × {{ props.selection.repeats }} 轮 =
-      {{ totalRequests }} 次请求 · 流式 SSE
+      {{ props.selection.scenarios.length }} 个场景 × {{ props.selection.lengths.length }} 个长度 ×
+      {{ props.selection.repeats }} 轮 = {{ totalRequests }} 次请求 · 流式 SSE
     </div>
 
     <el-button
@@ -161,13 +164,7 @@
 // checkboxes, repeats, max_tokens, and the start/stop button. Pure view —
 // all mutations are emitted as `update-sel` patches.
 import { computed } from 'vue'
-import {
-  Operation,
-  Lightning,
-  InfoFilled,
-  Warning,
-  CircleClose,
-} from '@element-plus/icons-vue'
+import { Operation, Lightning, InfoFilled, Warning, CircleClose } from '@element-plus/icons-vue'
 import { formatInt, formatLength, CONTEXT_LENGTHS, SCENARIOS } from '../format'
 import type { Provider, Selection } from '../store'
 import type { LiveState } from '../composables/useLiveRun'
@@ -232,7 +229,6 @@ function handleProviderChange(providerId: string) {
 </script>
 
 <style scoped>
-
 /* ===== 上下文长度 label row ("全选" inside the label) =====
    :deep() is required because Element Plus internals live outside this
    component's scope (same pattern as App.vue). */

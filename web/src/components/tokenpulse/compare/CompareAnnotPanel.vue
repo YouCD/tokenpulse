@@ -25,12 +25,7 @@
         <div class="meta-l">模型 ID</div>
         <el-input v-model="run.modelId" size="small" />
         <div class="meta-l">备注</div>
-        <el-input
-          v-model="run.note"
-          type="textarea"
-          :rows="3"
-          placeholder="硬件 / 量化 / 结论…"
-        />
+        <el-input v-model="run.note" type="textarea" :rows="3" placeholder="硬件 / 量化 / 结论…" />
       </div>
     </div>
   </el-card>

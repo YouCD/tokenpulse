@@ -50,9 +50,9 @@
       <section class="pivot-sec">
         <div class="pivot-head">
           <span class="ph-t"
-            >按上下文长度对比 <span class="dim">·</span> <em class="ph-m">{{ metricMeta.label }}（{{
-              metricMeta.unitLabel
-            }}）</em></span
+            >按上下文长度对比 <span class="dim">·</span> <em class="ph-m"
+              >{{ metricMeta.label }}（{{ metricMeta.unitLabel }}）</em
+            ></span
           >
         </div>
         <table class="pivot">

@@ -349,7 +349,6 @@ function getCompareRuns(): Run[] {
 </script>
 
 <style scoped>
-
 /* Flush panels: :deep() is required because tokenpulse.css and Element Plus
    live outside this component's scope. */
 :deep(.el-card__body),

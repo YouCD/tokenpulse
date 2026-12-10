@@ -383,7 +383,7 @@ func (hm *HistoryManager) exportJSON(comparison *HistoryComparison, outputPath s
 		return fmt.Errorf("failed to marshal comparison: %w", err)
 	}
 
-	if err := os.WriteFile(outputPath, data, 0644); err != nil {
+	if err := os.WriteFile(outputPath, data, 0o644); err != nil {
 		return fmt.Errorf("failed to write JSON report: %w", err)
 	}
 	return nil
@@ -412,7 +412,7 @@ func (hm *HistoryManager) exportCSV(comparison *HistoryComparison, outputPath st
 		csv.WriteString("\n")
 	}
 
-	if err := os.WriteFile(outputPath, []byte(csv.String()), 0644); err != nil {
+	if err := os.WriteFile(outputPath, []byte(csv.String()), 0o644); err != nil {
 		return fmt.Errorf("failed to write CSV report: %w", err)
 	}
 	return nil

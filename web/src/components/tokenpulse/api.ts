@@ -285,7 +285,7 @@ class ApiService {
     eventSource.onmessage = (event) => {
       try {
         dispatch(JSON.parse(event.data))
-      } catch (e) {
+      } catch {
         callbacks.onError?.(new Error(`Failed to parse SSE event: ${event.data}`))
       }
     }

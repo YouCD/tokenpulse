@@ -28,7 +28,7 @@ func main() {
 	log.GetLogger().Infof("Starting Token Pulse server on port %d with data dir: %s", *port, *dataDir)
 
 	// Create data directory if it doesn't exist
-	if err := os.MkdirAll(*dataDir, 0750); err != nil {
+	if err := os.MkdirAll(*dataDir, 0o750); err != nil {
 		log.GetLogger().Fatalf("Failed to create data directory: %v", err)
 	}
 

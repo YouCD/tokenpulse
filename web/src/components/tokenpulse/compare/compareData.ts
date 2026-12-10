@@ -214,9 +214,7 @@ export interface LengthRow {
 }
 
 export function buildLengthTable(entries: CmpEntry[], metric: string): LengthRow[] {
-  const lens = [
-    ...new Set(entries.flatMap((e) => e.rows.map((x) => x.len))),
-  ].sort((a, b) => a - b)
+  const lens = [...new Set(entries.flatMap((e) => e.rows.map((x) => x.len)))].sort((a, b) => a - b)
   const build = (len: number | null): LengthRow => {
     const cells: Cell[] = entries.map((entry) => {
       // Filtered within one scenario's rows, so a split run's 写作 and 开发

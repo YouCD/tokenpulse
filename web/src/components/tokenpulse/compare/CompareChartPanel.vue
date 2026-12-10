@@ -8,7 +8,11 @@
           <div class="p-title">对比折线图</div>
         </div>
         <span class="spacer"></span>
-        <el-radio-group :model-value="props.metric" size="small" @update:model-value="(v: any) => $emit('update:metric', v)">
+        <el-radio-group
+          :model-value="props.metric"
+          size="small"
+          @update:model-value="(v: any) => $emit('update:metric', v)"
+        >
           <el-radio-button value="decTps">Decode 速度</el-radio-button>
           <el-radio-button value="ttft">TTFT</el-radio-button>
           <el-radio-button value="pfillTps">Prefill 速度</el-radio-button>

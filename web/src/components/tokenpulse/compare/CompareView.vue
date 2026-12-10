@@ -11,8 +11,16 @@
       <ComparePicker :runs="props.runs" :ui="props.ui" />
 
       <template v-if="compareRuns.length">
-        <CompareChartPanel :entries="cmpSeries" :metric="props.ui.metric" @update:metric="$emit('update-metric', $event)" />
-        <CompareTablesPanel :entries="cmpSeries" :metric="props.ui.metric" @export="exportComparison" />
+        <CompareChartPanel
+          :entries="cmpSeries"
+          :metric="props.ui.metric"
+          @update:metric="$emit('update-metric', $event)"
+        />
+        <CompareTablesPanel
+          :entries="cmpSeries"
+          :metric="props.ui.metric"
+          @export="exportComparison"
+        />
         <CompareAnnotPanel :compare-runs="compareRuns" />
       </template>
 

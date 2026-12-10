@@ -1,0 +1,148 @@
+package database
+
+import (
+	"time"
+
+	"tokenpulse/internal/models"
+)
+
+// BenchmarkPoint represents a single benchmark point (model × scenario × ctx × conc)
+type BenchmarkPoint struct {
+	ID    uint   `gorm:"primaryKey"`
+	RunID string `gorm:"index;size:100;not null"`
+
+	// Point identification
+	Model    string `gorm:"size:200;not null"`
+	Scenario string `gorm:"size:50;not null"`
+	Ctx      int    `gorm:"not null"`  // Context tier (tokens)
+	Conc     int    `gorm:"not null"`  // Concurrency level
+	Rep      int    `gorm:"default:0"` // Repetition index
+
+	// Point-level metrics
+	AllOK        bool    `gorm:"default:false"`
+	PromptTokens int     `gorm:"default:0"`
+	TTFTS        float64 `gorm:"default:0"` // Max TTFT across requests
+	PrefillTokS  float64 `gorm:"default:0"` // PromptTokens / TTFTS
+	DecodeTokS   float64 `gorm:"default:0"` // Σout_tokens / Σdecode_window
+
+	// Metadata
+	TotalS float64 `gorm:"default:0"`
+	Err    string  `gorm:"size:500"`
+
+	CreatedAt time.Time `gorm:"autoCreateTime"`
+
+	// Relationships
+	Run      BenchmarkRun       `gorm:"foreignKey:RunID"`
+	Requests []BenchmarkRequest `gorm:"foreignKey:PointID"`
+}
+
+// TableName specifies the table name for BenchmarkPoint
+func (BenchmarkPoint) TableName() string {
+	return "benchmark_points"
+}
+
+// BenchmarkRequest represents a single request result within a point
+type BenchmarkRequest struct {
+	ID      uint   `gorm:"primaryKey"`
+	PointID uint   `gorm:"index;not null"`
+	RunID   string `gorm:"index;size:100;not null"`
+
+	// Request identification
+	ReqI int `gorm:"not null"` // Request index within the point
+
+	// Timing and usage data
+	PromptTokens int     `gorm:"default:0"`
+	OutTokens    int     `gorm:"default:0"`
+	TTFT         float64 `gorm:"default:0"`
+	DecodeWindow float64 `gorm:"default:0"`
+	DecodeSpeed  float64 `gorm:"default:0"`
+	FinishReason string  `gorm:"size:50"`
+	UsageReal    bool    `gorm:"default:false"`
+
+	// Absolute timestamps for batch-level aggregation
+	StartAbs float64 `gorm:"default:0"`
+	FirstAbs float64 `gorm:"default:0"`
+	LastAbs  float64 `gorm:"default:0"`
+
+	// Error info
+	Err string `gorm:"size:500"`
+
+	CreatedAt time.Time `gorm:"autoCreateTime"`
+
+	// Relationships
+	Point BenchmarkPoint `gorm:"foreignKey:PointID"`
+}
+
+// TableName specifies the table name for BenchmarkRequest
+func (BenchmarkRequest) TableName() string {
+	return "benchmark_requests"
+}
+
+// SavePoint saves a benchmark point to the database
+func SavePoint(point *BenchmarkPoint) error {
+	return DB.Save(point).Error
+}
+
+// GetPoints retrieves all points for a run
+func GetPoints(runID string) ([]BenchmarkPoint, error) {
+	var points []BenchmarkPoint
+	err := DB.Where("run_id = ?", runID).Find(&points).Error
+	return points, err
+}
+
+// GetPointsWithRequests retrieves all points for a run with their
+// per-request rows preloaded (for API detail responses).
+func GetPointsWithRequests(runID string) ([]BenchmarkPoint, error) {
+	var points []BenchmarkPoint
+	err := DB.Where("run_id = ?", runID).Preload("Requests").Find(&points).Error
+	return points, err
+}
+
+// ConvertToModelsPoint converts a BenchmarkPoint (Requests preloaded) into
+// models.Point so the API emits snake_case json keys the frontend expects.
+func (p BenchmarkPoint) ConvertToModelsPoint() models.Point {
+	mp := models.Point{
+		Model:        p.Model,
+		Scenario:     p.Scenario,
+		Ctx:          p.Ctx,
+		Conc:         p.Conc,
+		Rep:          p.Rep,
+		AllOK:        p.AllOK,
+		PromptTokens: p.PromptTokens,
+		TTFTS:        p.TTFTS,
+		PrefillTokS:  p.PrefillTokS,
+		DecodeTokS:   p.DecodeTokS,
+		TotalS:       p.TotalS,
+		Err:          p.Err,
+	}
+	for i := range p.Requests {
+		r := &p.Requests[i]
+		mp.Reqs = append(mp.Reqs, &models.RequestResult{
+			ReqI:         r.ReqI,
+			PromptTokens: r.PromptTokens,
+			OutTokens:    r.OutTokens,
+			TTFT:         r.TTFT,
+			DecodeWindow: r.DecodeWindow,
+			DecodeSpeed:  r.DecodeSpeed,
+			FinishReason: r.FinishReason,
+			UsageReal:    r.UsageReal,
+			StartAbs:     r.StartAbs,
+			FirstAbs:     r.FirstAbs,
+			LastAbs:      r.LastAbs,
+			Err:          r.Err,
+		})
+	}
+	return mp
+}
+
+// SaveRequest saves a benchmark request result
+func SaveRequest(req *BenchmarkRequest) error {
+	return DB.Save(req).Error
+}
+
+// GetRequests retrieves all requests for a point
+func GetRequests(pointID uint) ([]BenchmarkRequest, error) {
+	var requests []BenchmarkRequest
+	err := DB.Where("point_id = ?", pointID).Find(&requests).Error
+	return requests, err
+}

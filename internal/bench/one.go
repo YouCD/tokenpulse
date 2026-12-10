@@ -108,7 +108,6 @@ func (bc *BenchmarkClient) One(ctx context.Context, params RequestParams) (*Requ
 		SetBody(buildPayload(params)).
 		SetDoNotParseResponse(true). // We need raw streaming access
 		Post("/chat/completions")
-
 	if err != nil {
 		result.Err = fmt.Sprintf("request failed: %v", err)
 		return result, fmt.Errorf("request failed: %w", err)
@@ -257,7 +256,7 @@ func (bc *BenchmarkClient) MeasureRTT(ctx context.Context, samples int) float64 
 		samples = 5
 	}
 
-	var minRTT = 1e9
+	minRTT := 1e9
 
 	for range samples {
 		if ctx.Err() != nil {

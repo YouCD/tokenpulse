@@ -635,7 +635,11 @@ body {
   .el-radio-button.is-active
   .el-radio-button__original-radio:not(:disabled)
   + .el-radio-button__inner {
-  background: linear-gradient(135deg, color-mix(in srgb, var(--cyan) 16%, transparent), rgba(79, 141, 255, 0.1));
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--cyan) 16%, transparent),
+    rgba(79, 141, 255, 0.1)
+  );
   border-color: var(--cyan);
   color: var(--cyan);
   box-shadow: 0 0 10px color-mix(in srgb, var(--cyan) 15%, transparent) !important;

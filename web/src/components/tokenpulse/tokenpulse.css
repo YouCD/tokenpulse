@@ -198,7 +198,11 @@ body[data-view='compare'] .bg-aurora {
   height: 44vh;
   left: -8vw;
   top: -10vh;
-  background: radial-gradient(circle, color-mix(in srgb, var(--cyan) 20%, transparent), transparent 68%);
+  background: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--cyan) 20%, transparent),
+    transparent 68%
+  );
   animation: driftA 26s ease-in-out infinite alternate;
 }
 
@@ -996,7 +1000,6 @@ so EP internals are
   font-weight: 600;
   color: var(--dim);
 }
-
 
 /* Progress chips: finished = success, in-flight = primary, pending = info,
    failed = danger. They used to restate padding, background and four hard-coded

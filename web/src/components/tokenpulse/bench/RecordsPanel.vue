@@ -37,11 +37,7 @@
          scenarios into one table with a 场景 column, which interleaved
          写作/开发 rows and mixed their averages in the footer. Each
          scenario now gets its own titled table. -->
-    <div
-      v-for="table in recordTables"
-      :key="table.scenario || 'single'"
-      class="record-table-group"
-    >
+    <div v-for="table in recordTables" :key="table.scenario || 'single'" class="record-table-group">
       <div v-if="table.label" class="record-table-label mono">
         {{ table.label }}
       </div>
@@ -149,7 +145,9 @@ const props = defineProps<{
 // falling back to props.runs[0] would keep showing the previous run's rows
 // while the new one spins up, and after startTest clears live.run they would
 // resurface it entirely. Only idle pages fall back to history.
-const recordsRun = computed<any>(() => props.live.run || (props.live.active ? null : props.runs[0]) || null)
+const recordsRun = computed<any>(
+  () => props.live.run || (props.live.active ? null : props.runs[0]) || null,
+)
 
 /** Distinct scenarios present in the current run. A run spans several when the
  *  user ticked more than one box; the backend emits one point per
