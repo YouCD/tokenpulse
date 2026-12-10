@@ -18,6 +18,11 @@ type Point struct {
 	// Detailed request results
 	Reqs []*RequestResult `json:"reqs"`
 
+	// Anomalies detected for this point (early stop, degenerate repetition,
+	// stalls, …). Rendered by the frontend as warnings on the record rows —
+	// the numbers may still be usable, so these never flip AllOK.
+	Anomalies []AnomalyInfo `json:"anomalies,omitempty"`
+
 	// Metadata
 	TotalS float64 `json:"total_ms"` // Total elapsed time for the point (ms)
 	Err    string  `json:"err,omitempty"`

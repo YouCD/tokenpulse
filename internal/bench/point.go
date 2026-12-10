@@ -199,6 +199,30 @@ func (mr *MatrixRunner) runPoint(ctx context.Context, model, scenario string, ct
 		point.TotalS = (maxLast - minStart) * 1000
 	}
 
+	// Anomaly pass: run the detector over every successful request of this
+	// point and collect the findings onto the point. Failed requests (r.Err
+	// set) are skipped — their failure is already reported by AllOK/err, and
+	// the detector's empty-reply/early-stop checks would double-report it.
+	// Anomalies are advisory: they never flip AllOK, because a low-speed or
+	// early-stopping point is still a completed measurement the user may want
+	// to keep and compare.
+	batch := mr.detector.CheckBatch(
+		reqResults,
+		mr.cfg.MaxTokens,
+	)
+	for i, r := range reqResults {
+		if r == nil || r.Err != "" {
+			continue
+		}
+		for _, a := range batch[i] {
+			if a.Details == nil {
+				a.Details = map[string]any{}
+			}
+			a.Details["req"] = r.ReqI
+			point.Anomalies = append(point.Anomalies, a)
+		}
+	}
+
 	// Emit point completion event
 	mr.emitEvent(map[string]any{
 		"type":  EventPoint,

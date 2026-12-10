@@ -79,6 +79,7 @@ type TickEvent struct {
 type MatrixRunner struct {
 	cfg      MatrixConfig
 	client   *BenchmarkClient
+	detector *AnomalyDetector // per-point anomaly checks (see runPoint)
 	results  *MatrixResult
 	eventCh  chan<- any // SSE event channel
 	stopFlag chan struct{}
@@ -102,6 +103,7 @@ func NewMatrixRunner(cfg MatrixConfig, eventCh chan<- any, runID string) *Matrix
 	return &MatrixRunner{
 		cfg:      cfg,
 		client:   client,
+		detector: NewAnomalyDetector(),
 		results:  &MatrixResult{RunID: runID},
 		eventCh:  eventCh,
 		stopFlag: make(chan struct{}),

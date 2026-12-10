@@ -62,6 +62,31 @@
       </div>
     </div>
 
+    <!-- Anomaly findings: advisory warnings from the backend detector
+         (anomaly.go). Shown even for ok rows — an early stop or a stall is
+         still a completed measurement. -->
+    <div v-if="request.anomalies?.length" class="drawer-section">
+      <div class="drawer-title" style="color: var(--amber)">
+        <el-icon><Warning /></el-icon>
+        异常检测
+      </div>
+
+      <div class="anomaly-list">
+        <div
+          v-for="(a, i) in request.anomalies"
+          :key="i"
+          class="anomaly-item"
+          :class="a.severity === 'error' ? 'is-error' : 'is-warning'"
+        >
+          <div class="ai-head">
+            <b>{{ a.label }}</b>
+            <span class="ai-req" v-if="reqOf(a) != null">请求 #{{ reqOf(a) }}</span>
+          </div>
+          <div class="ai-msg">{{ a.message }}</div>
+        </div>
+      </div>
+    </div>
+
     <div v-if="request.ok" class="drawer-section">
       <div class="drawer-title">
         <el-icon><Document /></el-icon>
@@ -120,6 +145,13 @@ import type { BenchRow as Row } from '../api'
 defineProps<{
   request: Row
 }>()
+
+// The detector stamps the originating request index into Details.req
+// (point.go); surface it so a multi-concurrency point's finding is traceable.
+function reqOf(a: Row['anomalies'][number]): number | null {
+  const v = a.details?.req
+  return typeof v === 'number' ? v : null
+}
 
 function formatLength(n: number): string {
   return n >= 1024 ? n / 1024 + 'k' : '' + n
@@ -210,6 +242,57 @@ function formatTps(v: number): string {
   padding: 11px;
   line-height: 1.6;
   word-break: break-all;
+}
+
+/* Anomaly findings list: one bordered card per anomaly, severity-tinted
+   (warning = amber, error = red) to match AnomalyTags' tag colors. */
+.anomaly-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.anomaly-item {
+  border-radius: 9px;
+  padding: 9px 11px;
+  line-height: 1.6;
+}
+
+.anomaly-item.is-warning {
+  background: rgba(245, 158, 11, 0.08);
+  border: 1px solid rgba(245, 158, 11, 0.3);
+}
+
+.anomaly-item.is-error {
+  background: rgba(251, 113, 133, 0.08);
+  border: 1px solid rgba(251, 113, 133, 0.3);
+}
+
+.ai-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  margin-bottom: 3px;
+}
+
+.anomaly-item.is-warning .ai-head b {
+  color: var(--amber);
+}
+
+.anomaly-item.is-error .ai-head b {
+  color: var(--err);
+}
+
+.ai-req {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  color: var(--faint);
+}
+
+.ai-msg {
+  font-size: 11.5px;
+  color: var(--dim);
 }
 
 .metric-explanation {

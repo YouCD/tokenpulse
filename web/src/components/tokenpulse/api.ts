@@ -52,6 +52,16 @@ export interface ApiRequestResult {
   preview?: string
 }
 
+/** Wire shape of models.AnomalyInfo (an entry of ApiPoint.anomalies). */
+export interface ApiAnomaly {
+  type: string
+  label: string
+  message: string
+  severity: 'warning' | 'error'
+  details?: Record<string, unknown>
+  is_retryable: boolean
+}
+
 /** Wire shape of models.Point. Keys are snake_case because they come straight
  *  from the Go json tags — a PascalCase field here reads as undefined. */
 export interface ApiPoint {
@@ -68,6 +78,9 @@ export interface ApiPoint {
   reqs: ApiRequestResult[]
   total_ms: number
   err?: string
+  /** Detector findings for this point (early stop, stalls, …). Advisory —
+   *  the row can be ok and still carry them. */
+  anomalies?: ApiAnomaly[]
 }
 
 export interface ApiRunDetail {
@@ -346,6 +359,7 @@ export interface BenchRow {
   total: number
   preview: string
   err: string
+  anomalies: ApiAnomaly[]
 }
 
 /** Map a backend point (SSE `point` event or GET /api/runs/:id) to a BenchRow.
@@ -376,6 +390,7 @@ export function pointToRow(p: ApiPoint): BenchRow {
     total: p.total_ms || 0,
     preview: reqs[0]?.preview || '',
     err: errReq?.err || p.err || '',
+    anomalies: p.anomalies || [],
   }
 }
 

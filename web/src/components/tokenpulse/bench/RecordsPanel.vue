@@ -106,7 +106,10 @@
         </el-table-column>
         <el-table-column label="状态" min-width="60" align="center">
           <template #default="{ row }">
-            <span class="st-dot" :class="row.ok ? 'st-ok' : 'st-err'"></span>
+            <div class="st-cell">
+              <span class="st-dot" :class="row.ok ? 'st-ok' : 'st-err'"></span>
+              <AnomalyTags :anomalies="row.anomalies" />
+            </div>
           </template>
         </el-table-column>
       </el-table>
@@ -126,6 +129,7 @@
 import { computed } from 'vue'
 import { List } from '@element-plus/icons-vue'
 import { formatDuration, formatInt, formatLength, formatTps, scenarioShort } from '../format'
+import AnomalyTags from '../common/AnomalyTags.vue'
 import type { Run } from '../store'
 import type { BenchRow as Row } from '../api'
 import type { LiveState } from '../composables/useLiveRun'
@@ -212,3 +216,14 @@ function handleRowClick(row: Row) {
   console.log('Row clicked:', row)
 }
 </script>
+
+<style scoped>
+/* Status cell: dot plus any anomaly tags. The column is narrow, so the tags
+   wrap under the dot instead of forcing the column wide. */
+.st-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+</style>

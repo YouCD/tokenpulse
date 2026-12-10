@@ -429,6 +429,14 @@ func (s *Server) saveRunToDatabase(runID string, cfg bench.MatrixConfig, results
 			Err:    point.Err,
 		}
 
+		// Persist the detector's findings as JSON so the detail API can replay
+		// them after a restart (see database.BenchmarkPoint.Anomalies).
+		if len(point.Anomalies) > 0 {
+			if b, err := json.Marshal(point.Anomalies); err == nil {
+				dbPoint.Anomalies = string(b)
+			}
+		}
+
 		if err := database.SavePoint(dbPoint); err != nil {
 			log.GetLogger().Errorf("Failed to save point for run %s: %v", runID, err)
 			continue

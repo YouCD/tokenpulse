@@ -1,6 +1,7 @@
 package database
 
 import (
+	"encoding/json"
 	"time"
 
 	"tokenpulse/internal/models"
@@ -28,6 +29,12 @@ type BenchmarkPoint struct {
 	// Metadata
 	TotalS float64 `gorm:"default:0"`
 	Err    string  `gorm:"size:500"`
+
+	// Anomalies is the JSON encoding of []models.AnomalyInfo detected for
+	// this point. Stored as one text column rather than a child table: the
+	// findings are read back wholesale (detail API) and never queried by
+	// type/severity in SQL.
+	Anomalies string `gorm:"type:text"`
 
 	CreatedAt time.Time `gorm:"autoCreateTime"`
 
@@ -114,6 +121,14 @@ func (p BenchmarkPoint) ConvertToModelsPoint() models.Point {
 		DecodeTokS:   p.DecodeTokS,
 		TotalS:       p.TotalS,
 		Err:          p.Err,
+	}
+	// Anomalies round-trip through the JSON column; a corrupt or empty value
+	// simply means "none recorded" (every run saved before this feature
+	// existed has an empty column).
+	if p.Anomalies != "" {
+		if err := json.Unmarshal([]byte(p.Anomalies), &mp.Anomalies); err != nil {
+			mp.Anomalies = nil
+		}
 	}
 	for i := range p.Requests {
 		r := &p.Requests[i]
