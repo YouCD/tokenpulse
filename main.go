@@ -1,10 +1,15 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"flag"
 	"io/fs"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
 	"tokenpulse/internal/server"
 
@@ -68,8 +73,38 @@ func main() {
 		log.GetLogger().Info("Frontend not embedded (backend-only build); API only")
 	}
 
-	// Start server
-	if err := srv.Start(*port); err != nil {
-		log.GetLogger().Fatalf("Server failed: %v", err)
+	// Start server. Serve and shutdown are decoupled: this goroutine serves
+	// while the main goroutine waits for SIGINT/SIGTERM, then drains —
+	// stopping active runs, letting in-flight requests finish, and closing
+	// the database (see Server.Shutdown).
+	srvErr := make(chan error, 1)
+	go func() {
+		srvErr <- srv.Start(*port)
+	}()
+
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+
+	select {
+	case err := <-srvErr:
+		// Server exited on its own before any signal (bind error, or a
+		// Shutdown triggered elsewhere).
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.GetLogger().Fatalf("Server failed: %v", err)
+		}
+		return
+	case sig := <-sigCh:
+		log.GetLogger().Infof("Received %s — shutting down gracefully…", sig)
+		// Bound the whole drain: if a run refuses to settle (its in-flight
+		// request is wedged), the process still exits instead of hanging
+		// forever on Ctrl-C.
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		if err := srv.Shutdown(ctx); err != nil {
+			cancel()
+			log.GetLogger().Errorf("Graceful shutdown incomplete: %v", err)
+			os.Exit(1)
+		}
+		cancel()
+		log.GetLogger().Info("Server stopped cleanly")
 	}
 }

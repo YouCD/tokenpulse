@@ -1,11 +1,15 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"sync"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/youcd/toolkit/log"
@@ -18,20 +22,38 @@ import (
 // Server holds the HTTP server and active runs
 type Server struct {
 	router   *gin.Engine
+	httpSrv  *http.Server                   // nil until Start; exists so Shutdown can drain it
 	runners  map[string]*bench.MatrixRunner // run_id -> runner
 	eventChs map[string]chan any            // run_id -> event channel
 	mu       sync.RWMutex
 	dataDir  string
 	db       *gorm.DB
+
+	// runWg tracks the background goroutines that run benchmarks and persist
+	// their results. Graceful shutdown waits on it (bounded) so an interrupted
+	// run still lands in the database instead of dying mid-write.
+	runWg sync.WaitGroup
+
+	// shutdownCh is closed by the first Shutdown call; Start blocks on it.
+	shutdownOnce sync.Once
+	shutdownCh   chan struct{}
 }
+
+// shutdownRunWait bounds how long shutdown waits for in-flight benchmark
+// goroutines. A run stops between points (runner.Stop), but the point in
+// flight can still take up to the configured request timeout — past this
+// bound the process exits anyway and that run's results are lost, which is
+// the accepted tradeoff of a bounded shutdown.
+const shutdownRunWait = 15 * time.Second
 
 // NewServer creates a new web server
 func NewServer(_ int, dataDir string) (*Server, error) {
 	s := &Server{
-		router:   gin.Default(), // Gin with Logger and Recovery middleware
-		runners:  make(map[string]*bench.MatrixRunner),
-		eventChs: make(map[string]chan any),
-		dataDir:  dataDir,
+		router:     gin.Default(), // Gin with Logger and Recovery middleware
+		runners:    make(map[string]*bench.MatrixRunner),
+		eventChs:   make(map[string]chan any),
+		dataDir:    dataDir,
+		shutdownCh: make(chan struct{}),
 	}
 
 	// Ensure data directory exists
@@ -50,14 +72,107 @@ func NewServer(_ int, dataDir string) (*Server, error) {
 	return s, nil
 }
 
-// Start starts the HTTP server
+// Start binds the listener and serves until Shutdown is called (or the
+// listener fails). Splitting bind from serve lets Shutdown distinguish
+// "server never came up" (bind error returned here) from a clean drain.
 func (s *Server) Start(port int) error {
 	addr := fmt.Sprintf(":%d", port)
-	log.GetLogger().Infof("Starting server on %s", addr)
-	if err := s.router.Run(addr); err != nil {
-		return fmt.Errorf("server run failed: %w", err)
+	// ListenConfig.Listen (rather than net.Listen) so the listener can carry
+	// context cancellation and timeouts; nil ctx here means "no limit", which
+	// is what a plain Listen would have given.
+	lc := net.ListenConfig{}
+	ln, err := lc.Listen(context.Background(), "tcp", addr)
+	if err != nil {
+		return fmt.Errorf("listen %s: %w", addr, err)
 	}
-	return nil
+
+	// ReadHeaderTimeout guards against slowloris-style stalled connections:
+	// without it a client can hold a connection open forever by dribbling
+	// header bytes.
+	s.httpSrv = &http.Server{
+		Handler:           s.router,
+		ReadHeaderTimeout: 30 * time.Second,
+	}
+
+	srvErr := make(chan error, 1)
+	go func() {
+		log.GetLogger().Infof("Starting server on %s", addr)
+		if err := s.httpSrv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			srvErr <- fmt.Errorf("server run failed: %w", err)
+		}
+		close(srvErr)
+	}()
+
+	select {
+	case err := <-srvErr:
+		// Serve died on its own (not via Shutdown): surface it.
+		if err != nil {
+			return err
+		}
+		return nil
+	case <-s.shutdownCh:
+		return nil
+	}
+}
+
+// Shutdown gracefully stops the server. Order matters:
+//  1. Stop every running benchmark so its matrix breaks between points and
+//     the persistence goroutine can flush results to SQLite.
+//  2. Wait (bounded) for those goroutines — an SSE stream stays open until
+//     its run's channel closes, which only happens after persistence.
+//  3. Drain in-flight HTTP requests via http.Server.Shutdown.
+//  4. Close the database last, so no writer is still active.
+func (s *Server) Shutdown(ctx context.Context) error {
+	var sherr error
+	s.shutdownOnce.Do(func() {
+		log.GetLogger().Info("Shutdown requested: stopping active runs…")
+
+		// 1. Signal every runner to stop. Stop() is idempotent; the matrix
+		// checks the flag between points, so a run finishes its current point.
+		s.mu.RLock()
+		for id, runner := range s.runners {
+			runner.Stop()
+			log.GetLogger().Infof("Requested stop for run %s", id)
+		}
+		s.mu.RUnlock()
+
+		// 2. Bounded wait for the run goroutines to persist and close their
+		// event channels (which also ends the SSE handlers' loops).
+		done := make(chan struct{})
+		go func() {
+			s.runWg.Wait()
+			close(done)
+		}()
+		select {
+		case <-done:
+			log.GetLogger().Info("All runs settled")
+		case <-time.After(shutdownRunWait):
+			log.GetLogger().Warnf("Timed out after %s waiting for runs to settle — exiting anyway", shutdownRunWait)
+		case <-ctx.Done():
+			log.GetLogger().Warn("Shutdown context cancelled while waiting for runs")
+		}
+
+		// 3. Stop accepting connections and let in-flight requests finish.
+		if s.httpSrv != nil {
+			if err := s.httpSrv.Shutdown(ctx); err != nil {
+				sherr = fmt.Errorf("http shutdown: %w", err)
+				log.GetLogger().Errorf("HTTP shutdown failed: %v", err)
+			}
+		}
+
+		// 4. Close the database only after every writer has stopped.
+		if err := database.CloseDB(); err != nil {
+			if sherr == nil {
+				sherr = fmt.Errorf("close database: %w", err)
+			}
+			log.GetLogger().Errorf("Failed to close database: %v", err)
+		} else {
+			log.GetLogger().Info("Database closed")
+		}
+
+		close(s.shutdownCh)
+	})
+	return sherr
 }
 
 // Router returns the gin router for adding routes

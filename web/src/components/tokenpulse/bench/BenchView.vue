@@ -8,17 +8,11 @@
     </div>
 
     <div class="bench-grid">
-      <!-- Left Column: Providers + Config -->
+      <!-- Left Column: Config only. Provider selection lives in the config
+           panel's provider/model selects; provider CRUD moved into
+           ProvidersManageDialog (opened by the 管理 button next to the
+           provider select) so the sidebar carries one card instead of two. -->
       <aside class="side-col">
-        <ProvidersPanel
-          :providers="props.providers"
-          :selection="props.selection"
-          @add-provider="$emit('add-provider')"
-          @edit-provider="$emit('edit-provider', $event)"
-          @del-provider="$emit('del-provider', $event)"
-          @load-models="$emit('load-models', $event)"
-          @pick-model="$emit('pick-model', $event[0], $event[1])"
-        />
         <ConfigPanel
           :providers="props.providers"
           :selection="props.selection"
@@ -27,6 +21,7 @@
           @stop-test="$emit('stop-test')"
           @update-sel="$emit('update-sel', $event)"
           @load-models="$emit('load-models', $event)"
+          @manage-providers="showProviders = true"
         />
       </aside>
 
@@ -40,15 +35,28 @@
         <RecordsPanel :live="props.live" :runs="props.runs" />
       </div>
     </div>
+
+    <!-- Provider management dialog: CRUD only (add/edit/delete, load models,
+         read-only model list). Mutations relay straight up to App.vue, which
+         owns the store. -->
+    <ProvidersManageDialog
+      v-model="showProviders"
+      :providers="props.providers"
+      @add-provider="$emit('add-provider')"
+      @edit-provider="$emit('edit-provider', $event)"
+      @del-provider="$emit('del-provider', $event)"
+      @load-models="$emit('load-models', $event)"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
-// 测速台 view: thin orchestrator that composes the four bench panels. All
+// 测速台 view: thin orchestrator that composes the bench panels. All
 // state lives in the Pinia store (via App.vue); this component only relays
-// props down and emits up.
-import { computed } from 'vue'
-import ProvidersPanel from './ProvidersPanel.vue'
+// props down and emits up. The only local state is the provider-management
+// dialog's visibility.
+import { ref, computed } from 'vue'
+import ProvidersManageDialog from './ProvidersManageDialog.vue'
 import ConfigPanel from './ConfigPanel.vue'
 import MonitorPanel from './MonitorPanel.vue'
 import RecordsPanel from './RecordsPanel.vue'
@@ -71,8 +79,9 @@ defineEmits<{
   'edit-provider': [string]
   'del-provider': [string]
   'load-models': [string]
-  'pick-model': [string, string]
 }>()
+
+const showProviders = ref(false)
 
 const currentProvider = computed(() =>
   props.providers.find((p) => p.id === props.selection.providerId),

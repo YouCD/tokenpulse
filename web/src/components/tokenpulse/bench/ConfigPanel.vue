@@ -16,7 +16,7 @@
           v-model="props.selection.providerId"
           placeholder="请选择服务商"
           @change="handleProviderChange"
-          style="width: 100%"
+          style="flex: 1"
         >
           <el-option
             v-for="provider in props.providers"
@@ -25,6 +25,13 @@
             :value="provider.id"
           />
         </el-select>
+        <!-- Entry point to provider CRUD: selection happens here, management
+             (add/edit/delete/load models) lives in the dialog. -->
+        <el-tooltip content="管理服务商" placement="top">
+          <el-button class="prov-mgr-btn" @click="$emit('manage-providers')">
+            <el-icon><Setting /></el-icon>
+          </el-button>
+        </el-tooltip>
       </el-form-item>
 
       <el-form-item class="inline-item">
@@ -164,7 +171,14 @@
 // checkboxes, repeats, max_tokens, and the start/stop button. Pure view —
 // all mutations are emitted as `update-sel` patches.
 import { computed } from 'vue'
-import { Operation, Lightning, InfoFilled, Warning, CircleClose } from '@element-plus/icons-vue'
+import {
+  Operation,
+  Lightning,
+  InfoFilled,
+  Warning,
+  CircleClose,
+  Setting,
+} from '@element-plus/icons-vue'
 import { formatInt, formatLength, CONTEXT_LENGTHS, SCENARIOS } from '../format'
 import type { Provider, Selection } from '../store'
 import type { LiveState } from '../composables/useLiveRun'
@@ -180,6 +194,7 @@ const emit = defineEmits<{
   'stop-test': []
   'update-sel': [Partial<Selection>]
   'load-models': [string]
+  'manage-providers': []
 }>()
 
 const lengths = CONTEXT_LENGTHS
@@ -265,6 +280,15 @@ function handleProviderChange(providerId: string) {
 /* conditional hint (e.g. 尚未加载模型列表) wraps to its own line */
 .inline-item .hint {
   flex-basis: 100%;
+}
+
+/* Provider management button: compact icon next to the select. flex:none so
+   the select keeps the remaining width instead of sharing it evenly.
+   margin-left instead of a content-row gap: the select is flex:1 and EP's
+   content row has no gap of its own, so without this the two sit flush. */
+.prov-mgr-btn {
+  flex: none;
+  margin-left: 8px;
 }
 
 /* label→checkbox gap matches the 12px gap between checkbox rows */

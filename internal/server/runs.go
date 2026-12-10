@@ -245,8 +245,9 @@ func (s *Server) handleStartRun(c *gin.Context) {
 		cfg.Repeats, cfg.MaxTokens, cfg.Temperature, cfg.TimeoutS, cfg.CacheMode, cfg.ReplyMode,
 		bench.PlannedPoints(cfg))
 
-	// Start run in background
-	go func() {
+	// Start run in background. runWg lets Server.Shutdown wait for this
+	// goroutine to persist results before closing the database.
+	s.runWg.Go(func() {
 		ctx := context.Background()
 		results, err := runner.Run(ctx)
 
@@ -273,7 +274,7 @@ func (s *Server) handleStartRun(c *gin.Context) {
 		delete(s.runners, runID)
 		delete(s.eventChs, runID)
 		s.mu.Unlock()
-	}()
+	})
 
 	// Return JSON response immediately with run_id
 	// Frontend will subscribe to SSE events via GET /api/events/:run_id

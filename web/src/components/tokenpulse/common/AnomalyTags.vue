@@ -1,11 +1,6 @@
 <template>
   <span v-if="anomalies.length" class="anomaly-tags">
-    <el-tooltip
-      v-for="(a, i) in anomalies"
-      :key="i"
-      placement="top"
-      :show-after="120"
-    >
+    <el-tooltip v-for="(a, i) in anomalies" :key="i" placement="top" :show-after="120">
       <template #content>
         <div class="anomaly-tip">
           <b>{{ a.label }}</b>

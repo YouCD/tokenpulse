@@ -95,7 +95,6 @@
           @edit-provider="editProvider"
           @del-provider="delProvider"
           @load-models="loadModels"
-          @pick-model="pickModel"
         />
       </div>
 
@@ -303,10 +302,6 @@ function updateSel(updates: Partial<Selection>) {
 
 function addProvider() {
   store.openProviderDialog()
-}
-
-function pickModel(providerId: string, modelId: string) {
-  store.updateSelection({ providerId, modelId })
 }
 
 function selectRun(runId: string) {

@@ -51,3 +51,12 @@ help:
 	@echo "  make run     - dev run without embedding (PORT=8081 DATA=./data)"
 	@echo "  make clean   - remove bin/ and web/dist"
 	@echo "Binary output: $(BINARY)"
+
+check:
+	@cd web&&npm run typecheck
+	@cd web&&npm run lint
+	@cd web&&npm run lint:fix
+	@cd web&&npm run format
+	@cd web&&npm run format:check
+	@golangci-lint run ./...
+	@gofumpt -w .

@@ -1,20 +1,11 @@
 <template>
-  <el-card class="panel providers-panel" shadow="never">
-    <template #header>
-      <div class="p-head">
-        <el-icon><Setting /></el-icon>
-        <div>
-          <div class="p-kicker">Providers</div>
-          <div class="p-title">服务商</div>
-        </div>
-        <span class="spacer"></span>
-        <el-button size="small" @click="$emit('add-provider')">
-          <el-icon><Plus /></el-icon>
-          添加
-        </el-button>
-      </div>
-    </template>
-
+  <el-dialog
+    :model-value="props.modelValue"
+    title="服务商管理"
+    width="560px"
+    append-to-body
+    @update:model-value="$emit('update:modelValue', $event)"
+  >
     <div class="providers-list">
       <div
         v-for="provider in props.providers"
@@ -51,7 +42,9 @@
 
         <el-tooltip :content="provider.baseUrl" placement="top">
           <div class="prov-url mono">
-            {{ provider.kind === 'sim' ? '内置离线引擎 · 无需网络 · 虚拟时钟 ×3' : provider.baseUrl }}
+            {{
+              provider.kind === 'sim' ? '内置离线引擎 · 无需网络 · 虚拟时钟 ×3' : provider.baseUrl
+            }}
           </div>
         </el-tooltip>
 
@@ -80,68 +73,79 @@
           {{ provider.err }}
         </div>
 
-        <div v-if="provider.models.length" class="model-search">
-          <el-input
-            v-model="modelQuery[provider.id]"
-            size="small"
-            placeholder="搜索模型…"
-            clearable
-            :prefix-icon="Search"
-          />
+        <!-- Model list is informational and collapsed by default: the dialog's
+             job is CRUD, and a gateway can return hundreds of ids that would
+             stretch the card (and the dialog body) far past what managing
+             providers needs. The mcount badge next 加载模型 already says how
+             many loaded; expanding reveals the ids (search included) for a
+             quick sanity check after loading. Picking a model happens in the
+             config panel's model select, so entries stay non-clickable. -->
+        <div v-if="provider.models.length" class="model-toggle-row">
+          <el-button size="small" text @click="toggleModels(provider.id)">
+            <el-icon class="mt-arrow" :class="{ 'is-open': !collapsedModels[provider.id] }">
+              <ArrowRight />
+            </el-icon>
+            {{ collapsedModels[provider.id] ? '查看模型列表' : '收起模型列表' }}
+          </el-button>
         </div>
 
-        <div v-if="provider.models.length" class="model-list">
-          <el-tooltip v-for="model in filteredModels(provider)" :key="model" :content="model" placement="top">
-            <div
-              class="model-item"
-              :class="{
-                active:
-                  props.selection.providerId === provider.id && props.selection.modelId === model,
-              }"
-              @click="$emit('pick-model', provider.id, model)"
-            >
+        <template v-if="provider.models.length && !collapsedModels[provider.id]">
+          <div class="model-search">
+            <el-input
+              v-model="modelQuery[provider.id]"
+              size="small"
+              placeholder="搜索模型…"
+              clearable
+              :prefix-icon="Search"
+            />
+          </div>
+
+          <div class="model-list">
+            <div v-for="model in filteredModels(provider)" :key="model" class="model-item">
               <span class="model-name">{{ model }}</span>
-              <el-icon
-                v-if="props.selection.providerId === provider.id && props.selection.modelId === model"
-                class="check-icon"
-              >
-                <Check />
-              </el-icon>
             </div>
-          </el-tooltip>
-        </div>
-        <div v-if="provider.models.length && !filteredModels(provider).length" class="hint">
-          无匹配模型
-        </div>
+          </div>
+          <div v-if="!filteredModels(provider).length" class="hint">无匹配模型</div>
+        </template>
       </div>
 
       <div v-if="!props.providers.length" class="empty">
         <el-icon size="24"><Setting /></el-icon>
         还没有服务商<br />
-        点击「添加」接入 OpenAI 兼容接口
+        点击下方「添加服务商」接入 OpenAI 兼容接口
       </div>
     </div>
-  </el-card>
+
+    <template #footer>
+      <el-button type="primary" @click="$emit('add-provider')">
+        <el-icon><Plus /></el-icon>
+        添加服务商
+      </el-button>
+    </template>
+  </el-dialog>
 </template>
 
 <script setup lang="ts">
-// 服务商 panel: provider cards with status LEDs, model-list loading, per-card
-// model search, and click-to-pick. Pure view — all mutations are emitted.
+// 服务商管理弹窗: the CRUD half of the old ProvidersPanel card (status LEDs,
+// edit/delete, model loading, read-only model list). The *selection* half
+// moved into ConfigPanel — the provider select and the model select there are
+// the only way to choose what to test, so this dialog no longer emits
+// pick-model and model rows are plain text.
 import { reactive } from 'vue'
-import { Setting, Plus, Edit, Delete, Refresh, Check, Search } from '@element-plus/icons-vue'
-import type { Provider, Selection } from '../store'
+import { Setting, Plus, Edit, Delete, Refresh, Search, ArrowRight } from '@element-plus/icons-vue'
+import type { Provider } from '../store'
 
 const props = defineProps<{
+  modelValue: boolean
   providers: Provider[]
-  selection: Selection
 }>()
 
 defineEmits<{
+  'update:modelValue': [boolean]
   'add-provider': []
   'edit-provider': [string]
   'del-provider': [string]
   'load-models': [string]
-  'pick-model': [string, string]
 }>()
 
 // Per-provider model search boxes; keyed by provider id so several cards can
@@ -152,4 +156,48 @@ function filteredModels(provider: { id: string; models: string[] }): string[] {
   if (!q) return provider.models
   return provider.models.filter((m) => m.toLowerCase().includes(q))
 }
+
+// Model lists start collapsed (the dialog is for CRUD; the ids are a quick
+// look, not the main content). Keyed by provider id; a provider that never
+// loaded models has no entry, which reads as "not collapsed" but renders
+// nothing anyway.
+const collapsedModels = reactive<Record<string, boolean>>({})
+function toggleModels(id: string) {
+  collapsedModels[id] = !collapsedModels[id]
+}
 </script>
+
+<style scoped>
+/* The dialog body can grow tall with several providers; cap it and scroll
+   instead of pushing the footer off screen. */
+:deep(.el-dialog__body) {
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+/* Collapse toggle row: thin, sits between the load-models row and the list. */
+.model-toggle-row {
+  margin-top: 6px;
+}
+
+.model-toggle-row .el-button {
+  height: auto;
+  padding: 2px 4px;
+  font-size: 11px;
+  color: var(--dim);
+}
+
+.model-toggle-row .el-button:hover {
+  color: var(--cyan);
+}
+
+/* Caret rotates open, same idiom as the results sidebar's group carets. */
+.mt-arrow {
+  transition: transform 0.15s;
+  margin-right: 4px;
+}
+
+.mt-arrow.is-open {
+  transform: rotate(90deg);
+}
+</style>
