@@ -1,0 +1,216 @@
+<template>
+  <el-card class="panel live-panel" shadow="never">
+    <template #header>
+      <div class="p-head">
+        <el-icon><List /></el-icon>
+        <div>
+          <div class="p-kicker">Records</div>
+          <div class="p-title">测试记录</div>
+        </div>
+        <el-tag :type="live.active ? 'success' : 'info'" size="small">
+          {{ live.active ? '进行中' : '上次结果' }}
+        </el-tag>
+        <span
+          class="dim"
+          style="
+            font-size: 11.5px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            max-width: 280px;
+          "
+          :title="recordsRun?.name"
+        >
+          {{ recordsRun?.name || '测试运行' }}
+        </span>
+        <span class="spacer"></span>
+        <!-- Same branch as the live badge above: the label used to be a
+             hardcoded 实测, so a sim-engine run was tagged as measured.
+             Also drops the `:type="'success'"` literal binding. -->
+        <el-tag :type="recordsRun?.providerKind === 'sim' ? 'info' : 'success'" size="small">
+          {{ recordsRun?.providerKind === 'sim' ? '模拟引擎' : '实测' }}
+        </el-tag>
+      </div>
+    </template>
+
+    <!-- One table per scenario: a multi-scenario run used to merge both
+         scenarios into one table with a 场景 column, which interleaved
+         写作/开发 rows and mixed their averages in the footer. Each
+         scenario now gets its own titled table. -->
+    <div
+      v-for="table in recordTables"
+      :key="table.scenario || 'single'"
+      class="record-table-group"
+    >
+      <div v-if="table.label" class="record-table-label mono">
+        {{ table.label }}
+      </div>
+      <el-table
+        :data="table.rows"
+        stripe
+        size="small"
+        show-summary
+        :summary-method="() => summarizeRows(table.rows)"
+        class="live-table"
+        @row-click="handleRowClick"
+      >
+        <el-table-column prop="len" label="上下文" min-width="50" align="center">
+          <template #default="{ row }">
+            <span class="mono">{{ formatLength(row.len) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="rep" label="轮次" min-width="40" align="center" />
+        <el-table-column label="TTFT" min-width="70" align="center">
+          <template #header>
+            <span class="th-dot" style="background: var(--amber)"></span>TTFT
+          </template>
+          <template #default="{ row }">
+            <span v-if="row.ok" style="color: var(--amber)">{{ formatDuration(row.ttft) }}</span>
+            <span v-else class="faint">—</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="Prefill(tok/s)" min-width="140" align="center">
+          <template #header>
+            <span class="th-dot" style="background: var(--magenta)"></span>Prefill(tok/s)
+          </template>
+          <template #default="{ row }">
+            <span v-if="row.ok" style="color: var(--magenta)">{{ formatTps(row.pfillTps) }}</span>
+            <span v-else class="faint">—</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="Decode" min-width="60" align="center">
+          <template #default="{ row }">
+            <span v-if="row.ok">{{ formatDuration(row.dec) }}</span>
+            <span v-else class="faint">—</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="Decode(tok/s)" min-width="140" align="center">
+          <template #header>
+            <span class="th-dot" style="background: var(--green)"></span>Decode(tok/s)
+          </template>
+          <template #default="{ row }">
+            <span v-if="row.ok" style="color: var(--green)">{{ formatTps(row.decTps) }}</span>
+            <span v-else class="faint">—</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="输出tok" min-width="80" align="center">
+          <template #header>
+            <span class="th-dot" style="background: var(--cyan)"></span>输出tok
+          </template>
+          <template #default="{ row }">
+            <span v-if="row.ok" style="color: var(--cyan)">{{ formatInt(row.out) }}</span>
+            <span v-else class="faint">—</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="总耗时" min-width="100" align="center">
+          <template #default="{ row }">
+            <span v-if="row.ok">{{ formatDuration(row.total) }}</span>
+            <span v-else class="faint">—</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="状态" min-width="60" align="center">
+          <template #default="{ row }">
+            <span class="st-dot" :class="row.ok ? 'st-ok' : 'st-err'"></span>
+          </template>
+        </el-table-column>
+      </el-table>
+    </div>
+
+    <div v-if="!recordsRun" class="empty">
+      <el-icon size="24"><List /></el-icon>
+      暂无测试记录 — 点击「开始测速」生成第一组数据
+    </div>
+  </el-card>
+</template>
+
+<script setup lang="ts">
+// 测试记录 panel: the most recent (or currently running) run's rows, split
+// into one table per scenario so each 平均值 footer covers exactly one
+// scenario. Pure view.
+import { computed } from 'vue'
+import { List } from '@element-plus/icons-vue'
+import { formatDuration, formatInt, formatLength, formatTps, scenarioShort } from '../format'
+import type { Run } from '../store'
+import type { BenchRow as Row } from '../api'
+import type { LiveState } from '../composables/useLiveRun'
+
+const props = defineProps<{
+  live: LiveState
+  runs: Run[]
+}>()
+
+// The 测试记录 panel is labelled 上次结果, so it must show the most recent
+// persisted run — but it used to read only `live.run`, which is the in-browser
+// SSE object and is null after a reload. Result: a finished run with points in
+// the database still rendered "暂无测试记录" while the header (which reads
+// runs[0]) showed its name. Fall back to runs[0]; it arrives newest-first.
+//
+// … once a run is active (or has just started), the live run owns the panel:
+// falling back to props.runs[0] would keep showing the previous run's rows
+// while the new one spins up, and after startTest clears live.run they would
+// resurface it entirely. Only idle pages fall back to history.
+const recordsRun = computed<any>(() => props.live.run || (props.live.active ? null : props.runs[0]) || null)
+
+/** Distinct scenarios present in the current run. A run spans several when the
+ *  user ticked more than one box; the backend emits one point per
+ *  (model, scenario, ctx, conc, rep), so len+rep alone no longer identify a row. */
+const recordsScenarios = computed(() => {
+  const rows = (recordsRun.value?.rows || []) as Row[]
+  return [...new Set(rows.map((r) => r.scenario))].filter(Boolean).sort()
+})
+
+// One table per scenario. A single-scenario run yields one entry with an empty
+// scenario (no table label); a multi-scenario run splits its rows so each
+// table — and its 平均值 footer — covers exactly one scenario.
+const recordTables = computed(() => {
+  if (!recordsRun.value) return []
+  const rows = (recordsRun.value?.rows || []) as Row[]
+
+  // Prefer the run's configured scenario list over the rows' observed ones:
+  // mid-run the first point belongs to one scenario only, and deriving from
+  // rows would render a single unlabelled table that flips shape as points
+  // land. The config is complete from the start, so each scenario gets its
+  // titled table (possibly empty until its points arrive).
+  const scens = ((props.live.run as any)?.config?.scenarios || []) as string[]
+  const list = scens.length > 1 ? scens : recordsScenarios.value
+
+  if (list.length <= 1) {
+    // Single scenario: no label — the run already names it in the panel title.
+    return [{ scenario: '', label: '', rows }]
+  }
+  // Only tables that actually hold rows render: mid-run the next scenario's
+  // table would otherwise sit there as a bare 暂无数据 skeleton until its
+  // first point arrives.
+  return list
+    .map((sc) => ({
+      scenario: sc,
+      label: scenarioShort(sc),
+      rows: rows.filter((r) => r.scenario === sc),
+    }))
+    .filter((t) => t.rows.length)
+})
+
+// Summary footer row (平均值): per-column averages over successful rows.
+function summarizeRows(rows: Row[]): string[] {
+  const okRows = rows.filter((r) => r.ok)
+  const n = okRows.length
+  const avg = (pick: (r: Row) => number) => (n ? okRows.reduce((s, r) => s + pick(r), 0) / n : 0)
+  const dash = '—'
+  return [
+    '平均值',
+    '',
+    n ? formatDuration(avg((r) => r.ttft)) : dash,
+    n ? formatTps(avg((r) => r.pfillTps)) : dash,
+    n ? formatDuration(avg((r) => r.dec)) : dash,
+    n ? formatTps(avg((r) => r.decTps)) : dash,
+    n ? formatInt(avg((r) => r.out)) : dash,
+    n ? formatDuration(avg((r) => r.total)) : dash,
+    `${n}/${rows.length}`,
+  ]
+}
+
+function handleRowClick(row: Row) {
+  // Emit event to show drawer with request details
+  console.log('Row clicked:', row)
+}
+</script>

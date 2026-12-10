@@ -114,8 +114,8 @@
 
 <script setup lang="ts">
 import { Clock, TrendCharts, Document, Warning, InfoFilled } from '@element-plus/icons-vue'
-import { formatDuration } from './format'
-import type { BenchRow as Row } from './api'
+import { formatDuration } from '../format'
+import type { BenchRow as Row } from '../api'
 
 defineProps<{
   request: Row

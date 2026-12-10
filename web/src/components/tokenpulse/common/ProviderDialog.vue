@@ -54,7 +54,7 @@
 import { ref, reactive, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Check, View, Hide } from '@element-plus/icons-vue'
-import type { Provider } from './store'
+import type { Provider } from '../store'
 
 interface ProviderForm {
   name: string

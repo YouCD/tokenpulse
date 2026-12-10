@@ -12,8 +12,8 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { RunAvg } from './avg'
-import { formatDuration, formatInt, formatPct, formatTps } from './format'
+import type { RunAvg } from '../avg'
+import { formatDuration, formatInt, formatPct, formatTps } from '../format'
 
 /** The run's summary tiles.
  *

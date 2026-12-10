@@ -135,3 +135,21 @@ export function formatPct(v: number): string {
   if (v == null) return '—'
   return v.toFixed(1) + '%'
 }
+
+/** Compact context-tier label: 4096 → "4k". Shared by every view that lists
+ *  context lengths (bench chips, results tabs/tables, compare tables) so the
+ *  same tier never renders two ways on screen at once. */
+export function formatLength(n: number): string {
+  return n >= 1024 ? n / 1024 + 'k' : '' + n
+}
+
+/** Full timestamp "YYYY/MM/DD HH:mm:ss" for tooltips and detail headers.
+ *  Same shape as formatStampShort plus the year — kept separate because the
+ *  run list shows the short form beside the title. */
+export function formatStamp(ts: number): string {
+  const d = new Date(ts)
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}/${p(d.getMonth() + 1)}/${p(d.getDate())} ${p(d.getHours())}:${p(
+    d.getMinutes(),
+  )}:${p(d.getSeconds())}`
+}
