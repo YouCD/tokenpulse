@@ -1,0 +1,441 @@
+<template>
+  <el-card class="panel runs-panel" shadow="never">
+    <template #header>
+      <div class="p-head">
+        <el-icon><List /></el-icon>
+        <div>
+          <div class="p-kicker">Data Groups</div>
+          <div class="p-title">数据组</div>
+        </div>
+      </div>
+    </template>
+
+    <!-- Search and Filter -->
+    <div class="runs-toolbar">
+      <div class="tb-row">
+        <el-input
+          v-model="props.ui.search"
+          placeholder="搜索数据组 / 模型 / 备注…"
+          clearable
+          size="small"
+          class="search-input"
+        >
+          <template #prefix>
+            <el-icon><Search /></el-icon>
+          </template>
+        </el-input>
+        <el-select
+          v-model="props.ui.sort"
+          size="small"
+          class="tb-sort"
+          placeholder="排序方式"
+        >
+          <el-option label="自定义排序" value="custom" />
+          <el-option label="最新优先" value="newest" />
+          <el-option label="Decode 最高" value="dec" />
+          <el-option label="TTFT 最低" value="ttft" />
+        </el-select>
+      </div>
+      <div class="tb-row">
+        <el-select
+          v-model="props.ui.groupBy"
+          size="small"
+          class="tb-group"
+          placeholder="选择数据组"
+        >
+          <el-option label="未分组" value="none" />
+          <el-option label="全部数据组" value="all" />
+          <el-option v-for="g in store.groups" :key="g.id" :label="g.name" :value="g.id" />
+        </el-select>
+        <el-button size="small" class="group-mgr-btn" @click="showGroupMgr = true">
+          <el-icon><Folder /></el-icon>
+          管理分组
+        </el-button>
+      </div>
+    </div>
+
+    <!-- Bulk Action Bar -->
+    <div v-if="props.ui.bulk.length > 0" class="bulkbar">
+      <b class="mono" style="color: var(--cyan)">{{ props.ui.bulk.length }}</b> 组已选
+      <el-button size="small" @click="bulkCompare">
+        <el-icon><Switch /></el-icon>
+        加入对比
+      </el-button>
+      <el-dropdown trigger="click" @command="assignToGroup">
+        <el-button size="small">
+          <el-icon><Plus /></el-icon>
+          加入分组
+        </el-button>
+        <template #dropdown>
+          <el-dropdown-menu>
+            <el-dropdown-item v-for="g in store.groups" :key="g.id" :command="g.id">
+              {{ g.name }}
+            </el-dropdown-item>
+            <el-dropdown-item v-if="!store.groups.length" disabled>
+              暂无分组
+            </el-dropdown-item>
+            <el-dropdown-item command="__new" divided> 新建分组… </el-dropdown-item>
+          </el-dropdown-menu>
+        </template>
+      </el-dropdown>
+      <el-button size="small" type="danger" @click="bulkDelete">
+        <el-icon><Delete /></el-icon>
+        删除
+      </el-button>
+      <span class="spacer"></span>
+      <el-button size="small" @click="clearBulk">取消</el-button>
+    </div>
+
+    <!-- Runs List -->
+    <div class="runs-list">
+      <el-checkbox
+        v-model="selectAll"
+        :indeterminate="isIndeterminate"
+        @change="handleSelectAll"
+        class="select-all"
+      >
+        全选
+      </el-checkbox>
+
+      <div
+        v-for="run in visibleRuns"
+        :key="run.id"
+        class="runcard"
+        :class="{ on: props.ui.resultRunId === run.id }"
+        :style="{ '--rc': run.color }"
+        @click="selectRun(run.id)"
+      >
+        <el-row class="rc-row" align="middle" :gutter="8">
+          <el-col :span="2" class="rc-left-col">
+            <el-checkbox v-model="runBulkSelection[run.id]" @click.stop class="cbx" />
+          </el-col>
+          <el-col :span="22" class="rc-right-col">
+            <!-- Row 1: name + delete -->
+            <el-row class="rc2-top" justify="space-between" align="middle">
+              <el-col :span="20" class="rc-name-col">
+                <!-- Rendered in parts rather than as the derived run.name string:
+                     the timestamp gets its own dim mono styling, while the model
+                     id keeps the semibold display face. Both parts come from the
+                     same sources runTitleParts uses, so the text is identical. -->
+                <!-- Wrapped in el-tooltip rather than a native title attr:
+                     native tooltips ignore the page theme, so the bubble stayed
+                     light-on-light in light mode. Same for the icon buttons
+                     below — they all read as themed popups now. -->
+                <el-tooltip :content="run.name" placement="top">
+                  <span class="rc2-name"
+                    >{{ run.modelId
+                    }}<span class="rc2-ts"> · {{ formatStampShort(run.createdAt) }}</span></span
+                  >
+                </el-tooltip>
+                <el-tooltip v-if="run.note" content="含备注" placement="top">
+                  <el-icon class="rc-noteic" style="color: var(--amber)">
+                    <Notebook />
+                  </el-icon>
+                </el-tooltip>
+              </el-col>
+              <el-col :span="4" class="rc-del-col">
+                <el-tooltip content="导出这组数据为 CSV" placement="top">
+                  <el-button
+                    class="rc-exp"
+                    size="small"
+                    text
+                    @click.stop="$emit('export-run', run.id)"
+                  >
+                    <el-icon><Download /></el-icon>
+                  </el-button>
+                </el-tooltip>
+                <el-tooltip content="删除这组数据" placement="top">
+                  <el-button
+                    class="rc-del"
+                    size="small"
+                    text
+                    @click.stop="$emit('delete-run', run.id)"
+                  >
+                    <el-icon><Delete /></el-icon>
+                  </el-button>
+                </el-tooltip>
+              </el-col>
+            </el-row>
+            <!-- Row 2: metrics + scenario tags -->
+            <el-row class="rc2-stats" justify="space-between" align="middle">
+              <el-col :span="16" class="rc-metrics-col">
+                <span class="rc2-stat" style="color: var(--green)">
+                  <b>{{ getRunAvg(run)?.decTps ? formatTps(getRunAvg(run)!.decTps) : '—' }}</b>
+                  t/s
+                </span>
+                <span class="rc2-stat" style="color: var(--amber)">
+                  TTFT
+                  <b>{{ getRunAvg(run)?.ttft ? formatDuration(getRunAvg(run)!.ttft) : '—' }}</b>
+                </span>
+                <!-- Scenario tags: the run's measured scenarios as compact
+                     写作/开发 chips, straight from config.scenarios (seeded
+                     from the list endpoint's scenario string, so they render
+                     before the detail rows are hydrated). -->
+                <span v-if="runScenariosOf(run).length" class="rc2-scens">
+                  <el-tooltip v-for="sc in runScenariosOf(run)" :key="sc" :content="sc" placement="top">
+                    <el-tag size="small" type="primary">
+                      {{ scenarioShort(sc) }}
+                    </el-tag>
+                  </el-tooltip>
+                </span>
+              </el-col>
+              <el-col :span="8" class="rc-status-col">
+                <el-tag
+                  v-if="run.status !== 'done'"
+                  :type="
+                    run.status === 'cancelled'
+                      ? 'warning'
+                      : run.status === 'running'
+                        ? 'info'
+                        : 'danger'
+                  "
+                  size="small"
+                >
+                  {{
+                    run.status === 'cancelled'
+                      ? '已取消'
+                      : run.status === 'running'
+                        ? '运行中'
+                        : '失败'
+                  }}
+                </el-tag>
+              </el-col>
+            </el-row>
+          </el-col>
+        </el-row>
+      </div>
+
+      <div v-if="!visibleRuns.length" class="empty">
+        <el-icon size="24"><Search /></el-icon>
+        {{ props.runs.length ? '没有匹配的数据组' : '暂无数据 — 去测速台运行第一组测试' }}
+      </div>
+    </div>
+
+    <!-- Group manager dialog -->
+    <el-dialog v-model="showGroupMgr" title="分组管理" width="440px" append-to-body>
+      <div class="gm-new">
+        <el-input
+          v-model="newGroupName"
+          size="small"
+          placeholder="新分组名称，如：量化对比 / vLLM 基线"
+          @keyup.enter="createGroup"
+        />
+        <el-button size="small" type="primary" @click="createGroup">创建</el-button>
+      </div>
+      <div v-if="!store.groups.length" class="dim gm-empty">暂无分组 — 先创建一个</div>
+      <div v-for="g in store.groups" :key="g.id" class="gm-row">
+        <template v-if="editingGroupId === g.id">
+          <el-input v-model="editingName" size="small" @keyup.enter="saveRename(g.id)" />
+          <el-button size="small" type="primary" text @click="saveRename(g.id)">
+            保存
+          </el-button>
+          <el-button size="small" text @click="editingGroupId = null"> 取消 </el-button>
+        </template>
+        <template v-else>
+          <b class="gm-name">{{ g.name }}</b>
+          <span class="dim mono">{{ g.runIds.length }} 组</span>
+          <el-tooltip content="重命名" placement="top">
+            <el-button size="small" text @click="startRename(g.id, g.name)">
+              <el-icon><Edit /></el-icon>
+            </el-button>
+          </el-tooltip>
+        </template>
+        <el-tooltip content="删除分组" placement="top">
+          <el-button size="small" type="danger" text @click="store.deleteGroup(g.id)">
+            <el-icon><Delete /></el-icon>
+          </el-button>
+        </el-tooltip>
+      </div>
+      <template #footer>
+        <span class="dim" style="font-size: 11px">
+          分组只归类数据组引用，删除分组不会删除数据
+        </span>
+      </template>
+    </el-dialog>
+  </el-card>
+</template>
+
+<script setup lang="ts">
+// 数据组 sidebar: search / sort / group filter, bulk-action bar, run cards,
+// and the group-manager dialog. Mutations that touch the DB (export / delete)
+// are emitted; grouping stays local to the store.
+import { ref, computed, watch } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import {
+  List,
+  Search,
+  Switch,
+  Delete,
+  Download,
+  Notebook,
+  Folder,
+  Plus,
+  Edit,
+} from '@element-plus/icons-vue'
+import { formatDuration, formatStampShort, formatTps, scenarioShort } from '../format'
+import { runAvg, type RunAvg } from '../avg'
+import { useTokenPulseStore, type Run } from '../store'
+
+const store = useTokenPulseStore()
+
+const props = defineProps<{
+  runs: Run[]
+  ui: any
+}>()
+
+const emit = defineEmits<{
+  'select-run': [string]
+  'toggle-compare': [string]
+  'export-run': [string]
+  'delete-run': [string]
+  'bulk-delete': [string[]]
+  'update-ui': [{ bulk: string[] }]
+}>()
+
+// ===== Group manager =====
+const showGroupMgr = ref(false)
+const newGroupName = ref('')
+
+const editingGroupId = ref<string | null>(null)
+const editingName = ref('')
+function startRename(id: string, name: string) {
+  editingGroupId.value = id
+  editingName.value = name
+}
+async function saveRename(id: string) {
+  const name = editingName.value.trim()
+  if (name) await store.renameGroup(id, name)
+  editingGroupId.value = null
+}
+
+async function createGroup() {
+  const name = newGroupName.value.trim()
+  if (!name) return
+  await store.createGroup(name)
+  newGroupName.value = ''
+}
+
+async function assignToGroup(cmd: string) {
+  let groupId = cmd
+  if (cmd === '__new') {
+    try {
+      const { value } = await ElMessageBox.prompt('分组名称', '新建分组', {
+        inputPlaceholder: '如：量化对比 / vLLM 基线',
+      })
+      if (!value || !value.trim()) return
+      groupId = (await store.createGroup(value.trim())).id
+    } catch {
+      return
+    }
+  }
+  await store.addRunsToGroup(groupId, props.ui.bulk)
+  ElMessage.success(`已加入 ${store.groups.find((g) => g.id === groupId)?.name || ''}`)
+}
+
+// ===== Filtering / sorting =====
+const visibleRuns = computed(() => {
+  let list = [...props.runs]
+
+  const gid = props.ui.groupBy || 'none'
+  if (gid === 'none') {
+    const grouped = new Set(store.groups.flatMap((g) => g.runIds))
+    list = list.filter((r) => !grouped.has(r.id))
+  } else if (gid !== 'all') {
+    const g = store.groups.find((x) => x.id === gid)
+    const ids = new Set(g ? g.runIds : [])
+    list = list.filter((r) => ids.has(r.id))
+  }
+
+  const q = (props.ui.search || '').trim().toLowerCase()
+  if (q) {
+    list = list.filter((r) =>
+      [r.name, r.modelId, r.note, r.providerName].join(' ').toLowerCase().includes(q),
+    )
+  }
+
+  const s = props.ui.sort
+  if (s === 'newest') {
+    list.sort((a, b) => b.createdAt - a.createdAt)
+  } else if (s === 'dec') {
+    list.sort((a, b) => (getRunAvg(b)?.decTps || 0) - (getRunAvg(a)?.decTps || 0))
+  } else if (s === 'ttft') {
+    list.sort((a, b) => (getRunAvg(a)?.ttft || 1e12) - (getRunAvg(b)?.ttft || 1e12))
+  }
+
+  return list
+})
+
+// Thin adapter over the shared runAvg(): the run cards always describe the
+// whole run, so no scenario filtering applies here.
+function getRunAvg(run: Run): RunAvg | null {
+  return runAvg(run.rows)
+}
+
+/** A run's scenarios for the row-2 tags: the configured list wins (it is
+ *  seeded at load time and complete from the start); rows are the fallback
+ *  for runs persisted before scenarios were recorded. */
+function runScenariosOf(run: Run): string[] {
+  const configured = run.config?.scenarios || []
+  if (configured.length) return configured
+  return [...new Set((run.rows || []).map((r: any) => r.scenario).filter(Boolean))].sort()
+}
+
+// ===== Bulk selection =====
+const runBulkSelection = ref<Record<string, boolean>>({})
+
+const selectAll = computed({
+  get: () =>
+    visibleRuns.value.length > 0 && visibleRuns.value.every((r) => runBulkSelection.value[r.id]),
+  set: () => {},
+})
+
+const isIndeterminate = computed(
+  () => visibleRuns.value.some((r) => runBulkSelection.value[r.id]) && !selectAll.value,
+)
+
+function selectRun(runId: string) {
+  emit('select-run', runId)
+}
+
+function handleSelectAll(checked: boolean) {
+  visibleRuns.value.forEach((r) => {
+    runBulkSelection.value[r.id] = checked
+  })
+  updateBulkSelection()
+}
+
+function updateBulkSelection() {
+  const bulk = Object.keys(runBulkSelection.value).filter((id) => runBulkSelection.value[id])
+  emit('update-ui', { bulk })
+}
+
+// Keep ui.bulk in sync no matter how the selection changed (single card
+// checkboxes mutate runBulkSelection directly via v-model).
+watch(runBulkSelection, updateBulkSelection, { deep: true })
+
+function bulkCompare() {
+  const bulk = Object.keys(runBulkSelection.value).filter((id) => runBulkSelection.value[id])
+  bulk.forEach((id) => {
+    emit('toggle-compare', id)
+  })
+  clearBulk()
+  ElMessage.success(`已将 ${bulk.length} 组数据加入对比`)
+}
+
+function bulkDelete() {
+  ElMessageBox.confirm('确定要删除选中的测试数据吗？', '确认删除', {
+    confirmButtonText: '确定',
+    cancelButtonText: '取消',
+    type: 'warning',
+  }).then(() => {
+    const bulk = Object.keys(runBulkSelection.value).filter((id) => runBulkSelection.value[id])
+    emit('bulk-delete', bulk)
+    clearBulk()
+  })
+}
+
+function clearBulk() {
+  runBulkSelection.value = {}
+  emit('update-ui', { bulk: [] })
+}
+</script>
