@@ -1,0 +1,10 @@
+.git
+.idea
+.github
+bin
+data
+results
+web/node_modules
+web/dist
+token-pulse
+*.md

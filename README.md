@@ -21,6 +21,41 @@ make embed
 
 浏览器打开 `http://localhost:8081`。
 
+### Docker 运行
+
+镜像发布在 GitHub Container Registry，由 CI 自动构建：
+
+| Tag | 说明 |
+|---|---|
+| `next` | 默认分支每次 push 的最新构建 |
+| `latest` | 最新 release 版本 |
+| `x.y.z` / `x.y` | 按 `v*` tag 发布的版本号 |
+
+```bash
+# 拉取镜像（next 为开发版，latest 为稳定版）
+docker pull ghcr.io/youcd/tokenpulse:latest
+
+# 启动：映射端口 + 挂载数据目录（SQLite 数据库持久化）
+docker run -d --name token-pulse \
+  -p 8081:8081 \
+  -v $(pwd)/data:/app/data \
+  -e TZ=Asia/Shanghai \
+  --restart unless-stopped \
+  ghcr.io/youcd/tokenpulse:latest
+```
+
+容器默认参数为 `--port 8081 --data ./data`，可通过追加参数覆盖：
+
+```bash
+docker run -d -p 9000:9000 ghcr.io/youcd/tokenpulse:latest --port 9000 --data /data
+```
+
+本地自行构建镜像：
+
+```bash
+docker build -t token-pulse .
+```
+
 开发调试可以直接跑源码，无需先构建：
 
 ```bash
@@ -122,6 +157,8 @@ token-pulse/
 ├── web_embed_stub.go        # 纯后端桩（默认构建）
 ├── Makefile                 # web / server / embed / clean
 ├── build.sh                 # 一键构建脚本
+├── Dockerfile               # 多阶段镜像构建（前端嵌入）
+├── .github/workflows/       # CI：镜像构建推送 + tag 自动 release
 ├── internal/
 │   ├── bench/               # 测速引擎
 │   │   ├── one.go           #   单请求测速（SSE 采集）

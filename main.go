@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"os"
@@ -17,12 +18,25 @@ import (
 	"github.com/youcd/toolkit/log"
 )
 
+// Version information injected at build time via -ldflags -X (see
+// .github/workflows/release.yml and build.sh).
+var (
+	version = "dev"
+	commit  = "unknown"
+)
+
 func main() {
 	var (
 		port    = flag.Int("port", 8081, "Server port")
 		dataDir = flag.String("data", "./data", "Data directory for SQLite database")
+		showVer = flag.Bool("version", false, "Print version and exit")
 	)
 	flag.Parse()
+
+	if *showVer {
+		fmt.Printf("token-pulse %s (commit: %s)\n", version, commit)
+		return
+	}
 
 	// Initialize logger with default config (stdout only, info level)
 	log.Init(&log.Config{
