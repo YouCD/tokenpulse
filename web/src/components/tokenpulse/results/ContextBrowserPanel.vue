@@ -104,39 +104,102 @@
             <span class="mono">{{ formatInt(row.promptTokens) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="TTFT" width="80">
-          <template #header>
-            <span class="th-dot" style="background: var(--amber)"></span>TTFT
-          </template>
-          <template #default="{ row }">
-            <span style="color: var(--amber)">{{ formatDuration(row.ttft) }}</span>
-          </template>
+        <!-- Prefill/Decode 分组与 RecordsPanel 同款（LLM-SPEED 明细表列结构）：
+             Prefill 组 = TTFT + 速度（净口径主值）；Decode 组 = 净速（空窗
+             校正，带 * 标）/ 均速 / 净耗时 / 总耗时。 -->
+        <el-table-column label="Prefill" align="center">
+          <el-table-column label="TTFT" width="90">
+            <template #header>
+              <span class="th-dot" style="background: var(--amber)"></span>TTFT(s)
+            </template>
+            <template #default="{ row }">
+              <span style="color: var(--amber)">{{ formatDuration(row.ttft) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column width="100" align="center">
+            <template #header>
+              <el-tooltip
+                placement="top"
+                content="净口径主值：prompt tokens ÷ (TTFT − RTT)，RTT 扣减封顶为 TTFT 一半；毛口径（不扣 RTT）见单元格悬浮"
+              >
+                <!-- 单根元素：el-tooltip 触发器经 ElOnlyChild 只保留一个元素子节点，
+                     点+文本双根节点会丢文本（截图事故） -->
+                <span class="th-head"
+                  ><span class="th-dot" style="background: var(--magenta)"></span>速度(tok/s)</span
+                >
+              </el-tooltip>
+            </template>
+            <template #default="{ row }">
+              <span
+                style="color: var(--magenta); cursor: help"
+                :title="preCaliberTip(row)"
+                >{{ formatTps(row.pfillNetTps || row.pfillTps) }}</span
+              >
+            </template>
+          </el-table-column>
         </el-table-column>
-        <el-table-column label="Prefill" width="100">
-          <template #default="{ row }">
-            {{ formatDuration(row.prefill) }}
-          </template>
-        </el-table-column>
-        <el-table-column label="Prefill(tok/s)" width="110">
-          <template #header>
-            <span class="th-dot" style="background: var(--magenta)"></span>Prefill(tok/s)
-          </template>
-          <template #default="{ row }">
-            <span style="color: var(--magenta)">{{ formatTps(row.pfillTps) }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="Decode" width="100">
-          <template #default="{ row }">
-            {{ formatDuration(row.dec) }}
-          </template>
-        </el-table-column>
-        <el-table-column label="Decode(tok/s)" width="110">
-          <template #header>
-            <span class="th-dot" style="background: var(--green)"></span>Decode(tok/s)
-          </template>
-          <template #default="{ row }">
-            <span style="color: var(--green)">{{ formatTps(row.decTps) }}</span>
-          </template>
+        <el-table-column label="Decode" align="center">
+          <el-table-column width="100" align="center">
+            <template #header>
+              <el-tooltip
+                placement="top"
+                content="净口径：completion tokens ÷ 空窗校正窗口（相邻内容块间隔 >1s 的部分逐段封顶，剔除传输/调度停滞拖尾）；发生校正时带 * 标，毛值见悬浮"
+              >
+                <span class="th-head"
+                  ><span class="th-dot" style="background: var(--green)"></span>净速(tok/s)</span
+                >
+              </el-tooltip>
+            </template>
+            <template #default="{ row }">
+              <span
+                style="color: var(--green); cursor: help"
+                :title="decNetTip(row)"
+                >{{ formatTps(row.decTpsAdj || row.decTps) }}{{ row.gapCorrected ? '*' : '' }}</span
+              >
+            </template>
+          </el-table-column>
+          <el-table-column width="100" align="center">
+            <template #header>
+              <el-tooltip
+                placement="top"
+                content="均口径：Σ输出 tokens ÷ Σ各请求 decode 窗口（末 token − 首 token），窗口含网络传输/调度停滞（原始口径）"
+              >
+                <span class="th-head"
+                  ><span class="th-dot" style="background: var(--green)"></span>均速(tok/s)</span
+                >
+              </el-tooltip>
+            </template>
+            <template #default="{ row }">
+              <span style="color: var(--green)">{{ formatTps(row.decTps) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column width="90" align="center">
+            <template #header>
+              <el-tooltip placement="top" content="Decode 净耗时 = 输出 tokens ÷ Decode 净速（校正窗口）">
+                净耗时(s)
+              </el-tooltip>
+            </template>
+            <template #default="{ row }">
+              <span v-if="row.netTime">
+                {{ formatDuration(row.netTime) }}{{ row.gapCorrected ? '*' : '' }}
+              </span>
+              <span v-else class="faint">—</span>
+            </template>
+          </el-table-column>
+          <el-table-column width="90" align="center">
+            <template #header>
+              <el-tooltip
+                placement="top"
+                content="Decode 总耗时 = Σ各请求 decode 窗口（原始口径，含停滞）；conc=1 时 = 输出 tokens ÷ 均速"
+              >
+                总耗时(s)
+              </el-tooltip>
+            </template>
+            <template #default="{ row }">
+              <span v-if="row.decTime">{{ formatDuration(row.decTime) }}</span>
+              <span v-else class="faint">—</span>
+            </template>
+          </el-table-column>
         </el-table-column>
         <el-table-column label="输出tok" width="80">
           <template #header>
@@ -146,16 +209,14 @@
             <span style="color: var(--cyan)">{{ formatInt(row.out) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="总耗时" width="100">
-          <template #default="{ row }">
-            {{ formatDuration(row.total) }}
-          </template>
-        </el-table-column>
-        <el-table-column label="状态" width="60">
+        <el-table-column label="状态" width="70">
           <template #default="{ row }">
             <div class="st-cell">
               <span class="st-dot" :class="row.ok ? 'st-ok' : 'st-err'"></span>
               <AnomalyTags :anomalies="row.anomalies" />
+              <el-tooltip v-if="row.ok && row.stallMs > 0" placement="top" :content="stallTip(row)">
+                <span class="stall-badge">⚠停滞 {{ formatDuration(row.stallMs) }}</span>
+              </el-tooltip>
             </div>
           </template>
         </el-table-column>
@@ -212,6 +273,7 @@ import {
   formatTps,
   scenarioShort,
 } from '../format'
+import { decNetTip, preCaliberTip, stallTip } from '../caliberTips'
 import { runAvg, type RunAvg } from '../avg'
 import AnomalyTags from '../common/AnomalyTags.vue'
 import type { Run } from '../store'
@@ -336,12 +398,12 @@ function summarizeDetail(): string[] {
     '',
     '',
     n ? formatDuration(avg((r) => r.ttft)) : dash,
-    n ? formatDuration(avg((r) => r.prefill)) : dash,
-    n ? formatTps(avg((r) => r.pfillTps)) : dash,
-    n ? formatDuration(avg((r) => r.dec)) : dash,
+    n ? formatTps(avg((r) => r.pfillNetTps || r.pfillTps)) : dash,
+    n ? formatTps(avg((r) => r.decTpsAdj || r.decTps)) : dash,
     n ? formatTps(avg((r) => r.decTps)) : dash,
+    n ? formatDuration(avg((r) => r.netTime)) : dash,
+    n ? formatDuration(avg((r) => r.decTime || r.dec)) : dash,
     n ? formatInt(avg((r) => r.out)) : dash,
-    n ? formatDuration(avg((r) => r.total)) : dash,
     '',
   ]
 }
@@ -438,6 +500,21 @@ function onThemeChange() {
   flex-direction: column;
   align-items: center;
   gap: 3px;
+}
+
+/* Stall trace badge — same shape and colour as RecordsPanel's, so a stalled
+   point reads identically in both views. */
+.stall-badge {
+  font-size: 10.5px;
+  color: var(--amber);
+  cursor: help;
+  white-space: nowrap;
+}
+
+/* Single-root wrapper for grouped-column headers whose tooltip trigger is a
+   dot + text pair (el-tooltip's ElOnlyChild keeps only one element child). */
+.th-head {
+  white-space: nowrap;
 }
 
 /* All table columns (header + cells) centered */

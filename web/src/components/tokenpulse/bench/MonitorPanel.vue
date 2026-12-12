@@ -286,8 +286,15 @@ function getChipType(scenario: string, len: number): 'primary' | 'success' | 'da
   const expected = props.live.run?.config.repeats || 1
   // Only treat the current context as in-flight while the run is active;
   // live.cur stays set after completion and would otherwise keep the last
-  // chip cyan forever.
-  if (props.live.active && props.live.cur?.len === len) return 'primary'
+  // chip cyan forever. The scenario must match too: a multi-scenario run
+  // emits one tier per scenario, so len alone would also light up the same
+  // tier of an already-finished scenario while another one is in flight.
+  if (
+    props.live.active &&
+    props.live.cur?.len === len &&
+    (!scenario || props.live.cur.scenario === scenario)
+  )
+    return 'primary'
   if (rows.length >= expected) {
     return rows.some((r: Row) => !r.ok) ? 'danger' : 'success'
   }

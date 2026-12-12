@@ -1,6 +1,8 @@
 // API Service for TokenPulse Frontend
 // Integrates with Go backend API endpoints
 
+import { formatTps } from './format'
+
 /** Wire shape of models.RunSummary (GET /api/runs items, run detail summary). */
 export interface ApiRun {
   run_id: string
@@ -43,6 +45,16 @@ export interface ApiRequestResult {
   ttft_ms: number
   decode_window_ms: number
   decode_tok_s: number
+  /** Gap-corrected decode window (ms): every inter-block gap capped at 1s.
+   *  conc=1 only; absent/0 under a concurrent batch or legacy archives. */
+  decode_window_adj_ms?: number
+  /** Net decode speed = out_tokens ÷ corrected window. conc=1 only. */
+  decode_tok_s_adj?: number
+  /** Longest single inter-block gap (ms), cumulative stall time (ms) and its
+   *  count (gaps ≥ 0.5s). Advisory diagnostics, never flip all_ok. */
+  max_gap_ms?: number
+  stall_ms?: number
+  stall_count?: number
   finish_reason: string
   err?: string
   usage_real: boolean
@@ -73,7 +85,25 @@ export interface ApiPoint {
   all_ok: boolean
   prompt_tokens: number
   ttft_ms: number
+  /** Gross prefill speed: prompt tokens ÷ TTFT. */
   prefill_tok_s: number
+  /** Net prefill speed: prompt tokens ÷ (TTFT − RTT), deduction capped at
+   *  half of TTFT. Absent/0 when the RTT probe failed — fall back to
+   *  prefill_tok_s. */
+  prefill_net_tok_s?: number
+  /** Net decode speed: mean of the per-request gap-corrected rates (conc=1
+   *  only). Fall back to decode_tok_s. */
+  decode_tok_s_adj?: number
+  /** Decode total time = Σ per-request decode windows (ms). */
+  decode_time_ms?: number
+  /** RTT baseline (ms) behind the net figures, quoted in tooltips. */
+  rtt_ms?: number
+  /** Stall diagnostics (conc=1): cumulative stall time (ms), count and the
+   *  single longest gap (ms). */
+  stall_ms?: number
+  stall_count?: number
+  max_gap_ms?: number
+  /** Σout_tokens / Σdecode_window (raw windows, stalls included). */
   decode_tok_s: number
   reqs: ApiRequestResult[]
   total_ms: number
@@ -352,9 +382,27 @@ export interface BenchRow {
   promptTokens: number
   ttft: number
   prefill: number
+  /** Gross prefill speed (prompt tokens ÷ TTFT). */
   pfillTps: number
+  /** Net prefill speed (RTT deducted); 0 falls back to pfillTps. */
+  pfillNetTps: number
+  /** RTT baseline in ms behind the net figures (0 = probe failed). */
+  rttMs: number
   dec: number
+  /** Raw decode speed: Σout_tokens ÷ Σdecode windows. */
   decTps: number
+  /** Net decode speed (gap-corrected); 0 falls back to decTps. */
+  decTpsAdj: number
+  /** Whether gap correction changed the reading (drives the * marker). */
+  gapCorrected: boolean
+  /** Decode total time = Σ decode windows (ms). */
+  decTime: number
+  /** Decode net time = out ÷ net decode speed (ms); 0 without a net rate. */
+  netTime: number
+  /** Stall diagnostics (conc=1): cumulative stall ms, count, longest gap ms. */
+  stallMs: number
+  stallCount: number
+  maxGapMs: number
   out: number
   total: number
   preview: string
@@ -374,6 +422,7 @@ export function pointToRow(p: ApiPoint): BenchRow {
   const reqs = p.reqs || []
   const out = reqs.reduce((s, r) => s + (r.out_tokens || 0), 0)
   const errReq = reqs.find((r) => r.err)
+  const decTpsAdj = p.decode_tok_s_adj || 0
 
   return {
     scenario: p.scenario || '',
@@ -384,8 +433,27 @@ export function pointToRow(p: ApiPoint): BenchRow {
     ttft: p.ttft_ms || 0,
     prefill: p.prefill_tok_s ? ((p.prompt_tokens || 0) / p.prefill_tok_s) * 1000 : 0,
     pfillTps: p.prefill_tok_s || 0,
+    pfillNetTps: p.prefill_net_tok_s || 0,
+    rttMs: p.rtt_ms || 0,
     dec: p.decode_tok_s ? (out / p.decode_tok_s) * 1000 : 0,
     decTps: p.decode_tok_s || 0,
+    decTpsAdj,
+    // Gap correction changed the reading ⇔ the two rates display differently
+    // after rounding. Float noise alone must not raise the * marker: when no
+    // gap exceeded the 1s cap the net and raw rates are equal by construction,
+    // and legacy archives without the adj field simply fall back everywhere.
+    gapCorrected: !!(
+      decTpsAdj &&
+      p.decode_tok_s &&
+      formatTps(decTpsAdj) !== formatTps(p.decode_tok_s)
+    ),
+    // Σ decode windows: the persisted figure when present, the out ÷ rate
+    // back-derivation as the legacy-archive fallback (identical at conc=1).
+    decTime: p.decode_time_ms || (p.decode_tok_s ? (out / p.decode_tok_s) * 1000 : 0),
+    netTime: decTpsAdj && out ? (out / decTpsAdj) * 1000 : 0,
+    stallMs: p.stall_ms || 0,
+    stallCount: p.stall_count || 0,
+    maxGapMs: p.max_gap_ms || 0,
     out,
     total: p.total_ms || 0,
     preview: reqs[0]?.preview || '',

@@ -54,36 +54,50 @@
       </div>
     </div>
 
-    <!-- Bulk Action Bar -->
+    <!-- Bulk Action Bar: one compact row. The sidebar column is ~350px wide,
+         so text buttons (加入对比/加入分组/删除/取消) can never sit beside the
+         count on a single line — actions become icon buttons whose tooltips
+         name them. Count leads left, the action cluster sits right. -->
     <div v-if="props.ui.bulk.length > 0" class="bulkbar">
-      <b class="mono" style="color: var(--cyan)">{{ props.ui.bulk.length }}</b> 组已选
-      <el-button size="small" @click="bulkCompare">
-        <el-icon><Switch /></el-icon>
-        加入对比
-      </el-button>
-      <el-dropdown trigger="click" @command="assignToGroup">
-        <el-button size="small">
-          <el-icon><Plus /></el-icon>
-          加入分组
-        </el-button>
-        <template #dropdown>
-          <el-dropdown-menu>
-            <el-dropdown-item v-for="g in store.groups" :key="g.id" :command="g.id">
-              {{ g.name }}
-            </el-dropdown-item>
-            <el-dropdown-item v-if="!store.groups.length" disabled>
-              暂无分组
-            </el-dropdown-item>
-            <el-dropdown-item command="__new" divided> 新建分组… </el-dropdown-item>
-          </el-dropdown-menu>
-        </template>
-      </el-dropdown>
-      <el-button size="small" type="danger" @click="bulkDelete">
-        <el-icon><Delete /></el-icon>
-        删除
-      </el-button>
+      <!-- nowrap span: as bare flex items the <b> and the text node could each
+           shrink to a vertical column of characters on narrow panels -->
+      <span class="bulk-count">
+        <b class="mono" style="color: var(--cyan)">{{ props.ui.bulk.length }}</b> 组已选
+      </span>
       <span class="spacer"></span>
-      <el-button size="small" @click="clearBulk">取消</el-button>
+      <el-tooltip content="加入对比" placement="top">
+        <el-button size="small" @click="bulkCompare">
+          <el-icon><Switch /></el-icon>
+        </el-button>
+      </el-tooltip>
+      <el-tooltip content="加入分组" placement="top">
+        <el-dropdown trigger="click" @command="assignToGroup">
+          <el-button size="small">
+            <el-icon><FolderAdd /></el-icon>
+          </el-button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item v-for="g in store.groups" :key="g.id" :command="g.id">
+                {{ g.name }}
+              </el-dropdown-item>
+              <el-dropdown-item v-if="!store.groups.length" disabled>
+                暂无分组
+              </el-dropdown-item>
+              <el-dropdown-item command="__new" divided> 新建分组… </el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+      </el-tooltip>
+      <el-tooltip content="删除所选组" placement="top">
+        <el-button size="small" type="danger" @click="bulkDelete">
+          <el-icon><Delete /></el-icon>
+        </el-button>
+      </el-tooltip>
+      <el-tooltip content="取消选择" placement="top">
+        <el-button size="small" text @click="clearBulk">
+          <el-icon><Close /></el-icon>
+        </el-button>
+      </el-tooltip>
     </div>
 
     <!-- Runs List -->
@@ -269,7 +283,8 @@ import {
   Download,
   Notebook,
   Folder,
-  Plus,
+  FolderAdd,
+  Close,
   Edit,
 } from '@element-plus/icons-vue'
 import { formatDuration, formatStampShort, formatTps, scenarioShort } from '../format'

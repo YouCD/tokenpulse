@@ -44,7 +44,7 @@
         <div class="dcell">
           <div class="dl">Prefill 速度</div>
           <div class="dv" style="color: var(--magenta)">
-            {{ formatTps(request.pfillTps) }} tok/s
+            {{ formatTps(request.pfillNetTps || request.pfillTps) }} tok/s
           </div>
         </div>
         <div class="dcell">
@@ -54,6 +54,12 @@
         <div class="dcell">
           <div class="dl">Decode 速度</div>
           <div class="dv" style="color: var(--green)">{{ formatTps(request.decTps) }} tok/s</div>
+        </div>
+        <div class="dcell">
+          <div class="dl">Decode 净速</div>
+          <div class="dv" style="color: var(--green)">
+            {{ formatTps(request.decTpsAdj || request.decTps) }} tok/s{{ request.gapCorrected ? '*' : '' }}
+          </div>
         </div>
         <div class="dcell">
           <div class="dl">总耗时</div>
@@ -122,11 +128,19 @@
         </div>
         <div class="metric-item">
           <div class="metric-label" style="color: var(--magenta)">Prefill 速度</div>
-          <div class="metric-desc">输入吞吐：处理输入 prompt 的速度（tokens/秒）</div>
+          <div class="metric-desc">
+            输入吞吐：处理输入 prompt 的速度（tokens/秒）；主值为净口径（扣网络 RTT 基线，扣减封顶 TTFT 一半），RTT 基线未测得时回退毛口径
+          </div>
         </div>
         <div class="metric-item">
           <div class="metric-label" style="color: var(--green)">Decode 速度</div>
           <div class="metric-desc">生成吞吐：生成输出 token 的速度（tokens/秒）</div>
+        </div>
+        <div class="metric-item">
+          <div class="metric-label" style="color: var(--green)">Decode 净速</div>
+          <div class="metric-desc">
+            空窗校正口径：completion tokens ÷ 校正窗口（相邻内容块间隔 >1s 的部分逐段封顶，剔除传输/调度停滞拖尾）；带 * 表示已发生校正，与均速不同时两者并列展示以量化停滞影响
+          </div>
         </div>
         <div class="metric-item">
           <div class="metric-label" style="color: var(--cyan)">输出 Tokens</div>

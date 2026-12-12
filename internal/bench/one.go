@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -21,6 +22,20 @@ import (
 // snaps back to a UTF-8 rune boundary so multi-byte characters stay intact,
 // and it is O(1) (at most 3 backsteps) so it is safe to run per token.
 const maxPreviewBytes = 1600
+
+// decodeGapCapS is the per-gap cap (seconds) of the net decode caliber: every
+// inter-block gap contributes at most this much to the corrected window, so
+// transport/scheduling stalls beyond the cap stop inflating it. Ported from
+// LLM-SPEED's DECODE_GAP_CAP (ADR-0017 lowered it 3s → 1s: healthy-tail cloud
+// scheduling pauses of 1~2s are corrected too).
+const decodeGapCapS = 1.0
+
+// stallThresholdS is the diagnostic gate below the correction cap: gaps ≥ this
+// are recorded as stalls (annotated, never altering the raw reading) while
+// only the part above the cap is deducted from the net caliber. Two gates by
+// design — sub-second pauses (e.g. 0.6s inside a 10s decode) should be visible
+// without being corrected. Ported from LLM-SPEED's STALL_THRESHOLD_S.
+const stallThresholdS = 0.5
 
 // Sentinel errors for request failures
 var (
@@ -90,6 +105,35 @@ type streamState struct {
 	finishReason   string
 	previewContent strings.Builder
 	previewReason  strings.Builder
+
+	// Net-caliber accumulators over the inter-block gap timeline (folded in
+	// by noteGap): the corrected window, the longest single gap, and the
+	// stall sum/count at the stallThresholdS gate.
+	adjTime    float64
+	maxGap     float64
+	stallS     float64
+	stallCount int
+}
+
+// noteGap folds one inter-arrival gap (seconds) between content blocks into
+// the net-caliber accumulators. Pure so the accounting is unit-testable
+// without a live clock:
+//   - the corrected window takes min(gap, decodeGapCapS) per gap, so stalls
+//     beyond the cap stop dragging it;
+//   - gaps ≥ stallThresholdS are counted as stalls at full value (the gate is
+//     a detection threshold, not a time discount).
+func (st *streamState) noteGap(gap float64) {
+	if gap < 0 {
+		gap = 0 // coarse clock or extreme burst: same-instant arrivals count as 0
+	}
+	st.adjTime += math.Min(gap, decodeGapCapS)
+	if gap > st.maxGap {
+		st.maxGap = gap
+	}
+	if gap >= stallThresholdS {
+		st.stallS += gap
+		st.stallCount++
+	}
 }
 
 // One executes a single benchmark request and returns timing + usage data
@@ -132,6 +176,19 @@ func (bc *BenchmarkClient) One(ctx context.Context, params RequestParams) (*Requ
 		return result, err
 	}
 	finalizeResult(st, startTime, result)
+
+	// Net-caliber decode figures are only produced for single-concurrency
+	// points: under a concurrent batch the requests share server resources,
+	// so per-request stalls are observation noise, not a reading to correct
+	// (LLM-SPEED ADR-0074). Zero them out rather than leaving raw numbers
+	// that the frontend would read as net figures.
+	if params.Conc > 1 {
+		result.DecodeWindowAdj = 0
+		result.DecodeSpeedAdj = 0
+		result.MaxGapMs = 0
+		result.StallMs = 0
+		result.StallCount = 0
+	}
 
 	// Check for empty output (server failure indicator)
 	if st.firstTime.IsZero() {
@@ -208,6 +265,14 @@ func finalizeResult(st *streamState, startTime time.Time, result *RequestResult)
 	if !st.firstTime.IsZero() && !st.lastTime.IsZero() {
 		result.DecodeWindow = st.lastTime.Sub(st.firstTime).Seconds() * 1000 // milliseconds
 
+		// Net decode caliber: the gap-corrected window and the rate over it.
+		// A positive raw window guarantees at least one recorded gap, so the
+		// corrected window is positive whenever the raw one is — no guard
+		// beyond the raw window's own is needed here.
+		if st.adjTime > 0 {
+			result.DecodeWindowAdj = st.adjTime * 1000
+		}
+
 		outTokens := 0
 		// Extract token counts from usage or estimate
 		if st.usage != nil {
@@ -231,7 +296,16 @@ func finalizeResult(st *streamState, startTime time.Time, result *RequestResult)
 		if result.DecodeWindow > 0 {
 			result.DecodeSpeed = float64(outTokens) / (result.DecodeWindow / 1000)
 		}
+		if result.DecodeWindowAdj > 0 && outTokens > 0 {
+			result.DecodeSpeedAdj = float64(outTokens) / (result.DecodeWindowAdj / 1000)
+		}
 	}
+
+	// Stall diagnostics ride along even on failed-ish streams: they describe
+	// what the transport did, independent of whether tokens arrived.
+	result.MaxGapMs = st.maxGap * 1000
+	result.StallMs = st.stallS * 1000
+	result.StallCount = st.stallCount
 }
 
 // trimPreview truncates s to maxPreviewBytes, snapping back to a UTF-8 rune
@@ -355,6 +429,14 @@ func (bc *BenchmarkClient) consumeStream(
 				if params.OnFirstToken != nil {
 					params.OnFirstToken(now.Sub(startTime).Seconds() * 1000) // milliseconds
 				}
+			} else {
+				// Gap timeline from the second content event on: st.lastTime
+				// still holds the previous content event's arrival, so the
+				// difference is exactly this block's inter-arrival gap. Every
+				// event contributes one gap (same-instant arrivals count as 0),
+				// keeping the corrected window's denominator one-to-one with the
+				// events — a dropped zero-gap would skew it.
+				st.noteGap(now.Sub(st.lastTime).Seconds())
 			}
 			st.lastTime = now
 		}

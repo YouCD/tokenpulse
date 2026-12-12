@@ -426,6 +426,14 @@ func (s *Server) saveRunToDatabase(runID string, cfg bench.MatrixConfig, results
 			PrefillTokS:  point.PrefillTokS,
 			DecodeTokS:   point.DecodeTokS,
 
+			PrefillNetTokS: point.PrefillNetTokS,
+			DecodeTokSAdj:  point.DecodeTokSAdj,
+			DecodeTimeMs:   point.DecodeTimeMs,
+			RttMs:          point.RttMs,
+			StallMs:        point.StallMs,
+			StallCount:     point.StallCount,
+			MaxGapMs:       point.MaxGapMs,
+
 			TotalS: point.TotalS,
 			Err:    point.Err,
 		}
@@ -456,6 +464,13 @@ func (s *Server) saveRunToDatabase(runID string, cfg bench.MatrixConfig, results
 				TTFT:         req.TTFT,
 				DecodeWindow: req.DecodeWindow,
 				DecodeSpeed:  req.DecodeSpeed,
+
+				DecodeWindowAdj: req.DecodeWindowAdj,
+				DecodeSpeedAdj:  req.DecodeSpeedAdj,
+				MaxGapMs:        req.MaxGapMs,
+				StallMs:         req.StallMs,
+				StallCount:      req.StallCount,
+
 				FinishReason: req.FinishReason,
 				UsageReal:    req.UsageReal,
 

@@ -23,8 +23,21 @@ type BenchmarkPoint struct {
 	AllOK        bool    `gorm:"default:false"`
 	PromptTokens int     `gorm:"default:0"`
 	TTFTS        float64 `gorm:"default:0"` // Max TTFT across requests
-	PrefillTokS  float64 `gorm:"default:0"` // PromptTokens / TTFTS
+	PrefillTokS  float64 `gorm:"default:0"` // PromptTokens / TTFTS (gross)
 	DecodeTokS   float64 `gorm:"default:0"` // Σout_tokens / Σdecode_window
+
+	// Net-caliber figures (see models.Point): prefill with the RTT baseline
+	// deducted, decode with the gap-corrected window, the Σ decode windows,
+	// the baseline itself, and the conc=1 stall diagnostics. Zero means
+	// "not produced" (e.g. the RTT probe failed), which reads back as the
+	// frontend's fallback to the gross figures.
+	PrefillNetTokS float64 `gorm:"default:0"`
+	DecodeTokSAdj  float64 `gorm:"default:0"`
+	DecodeTimeMs   float64 `gorm:"default:0"`
+	RttMs          float64 `gorm:"default:0"`
+	StallMs        float64 `gorm:"default:0"`
+	StallCount     int     `gorm:"default:0"`
+	MaxGapMs       float64 `gorm:"default:0"`
 
 	// Metadata
 	TotalS float64 `gorm:"default:0"`
@@ -63,8 +76,17 @@ type BenchmarkRequest struct {
 	TTFT         float64 `gorm:"default:0"`
 	DecodeWindow float64 `gorm:"default:0"`
 	DecodeSpeed  float64 `gorm:"default:0"`
-	FinishReason string  `gorm:"size:50"`
-	UsageReal    bool    `gorm:"default:false"`
+
+	// Net-caliber decode figures (conc=1 only): gap-corrected window, the rate
+	// over it, and the stall diagnostics (longest gap, stall sum/count).
+	DecodeWindowAdj float64 `gorm:"default:0"`
+	DecodeSpeedAdj  float64 `gorm:"default:0"`
+	MaxGapMs        float64 `gorm:"default:0"`
+	StallMs         float64 `gorm:"default:0"`
+	StallCount      int     `gorm:"default:0"`
+
+	FinishReason string `gorm:"size:50"`
+	UsageReal    bool   `gorm:"default:false"`
 
 	// Absolute timestamps for batch-level aggregation
 	StartAbs float64 `gorm:"default:0"`
@@ -109,18 +131,25 @@ func GetPointsWithRequests(runID string) ([]BenchmarkPoint, error) {
 // models.Point so the API emits snake_case json keys the frontend expects.
 func (p BenchmarkPoint) ConvertToModelsPoint() models.Point {
 	mp := models.Point{
-		Model:        p.Model,
-		Scenario:     p.Scenario,
-		Ctx:          p.Ctx,
-		Conc:         p.Conc,
-		Rep:          p.Rep,
-		AllOK:        p.AllOK,
-		PromptTokens: p.PromptTokens,
-		TTFTS:        p.TTFTS,
-		PrefillTokS:  p.PrefillTokS,
-		DecodeTokS:   p.DecodeTokS,
-		TotalS:       p.TotalS,
-		Err:          p.Err,
+		Model:          p.Model,
+		Scenario:       p.Scenario,
+		Ctx:            p.Ctx,
+		Conc:           p.Conc,
+		Rep:            p.Rep,
+		AllOK:          p.AllOK,
+		PromptTokens:   p.PromptTokens,
+		TTFTS:          p.TTFTS,
+		PrefillTokS:    p.PrefillTokS,
+		DecodeTokS:     p.DecodeTokS,
+		PrefillNetTokS: p.PrefillNetTokS,
+		DecodeTokSAdj:  p.DecodeTokSAdj,
+		DecodeTimeMs:   p.DecodeTimeMs,
+		RttMs:          p.RttMs,
+		StallMs:        p.StallMs,
+		StallCount:     p.StallCount,
+		MaxGapMs:       p.MaxGapMs,
+		TotalS:         p.TotalS,
+		Err:            p.Err,
 	}
 	// Anomalies round-trip through the JSON column; a corrupt or empty value
 	// simply means "none recorded" (every run saved before this feature
@@ -133,18 +162,23 @@ func (p BenchmarkPoint) ConvertToModelsPoint() models.Point {
 	for i := range p.Requests {
 		r := &p.Requests[i]
 		mp.Reqs = append(mp.Reqs, &models.RequestResult{
-			ReqI:         r.ReqI,
-			PromptTokens: r.PromptTokens,
-			OutTokens:    r.OutTokens,
-			TTFT:         r.TTFT,
-			DecodeWindow: r.DecodeWindow,
-			DecodeSpeed:  r.DecodeSpeed,
-			FinishReason: r.FinishReason,
-			UsageReal:    r.UsageReal,
-			StartAbs:     r.StartAbs,
-			FirstAbs:     r.FirstAbs,
-			LastAbs:      r.LastAbs,
-			Err:          r.Err,
+			ReqI:            r.ReqI,
+			PromptTokens:    r.PromptTokens,
+			OutTokens:       r.OutTokens,
+			TTFT:            r.TTFT,
+			DecodeWindow:    r.DecodeWindow,
+			DecodeSpeed:     r.DecodeSpeed,
+			DecodeWindowAdj: r.DecodeWindowAdj,
+			DecodeSpeedAdj:  r.DecodeSpeedAdj,
+			MaxGapMs:        r.MaxGapMs,
+			StallMs:         r.StallMs,
+			StallCount:      r.StallCount,
+			FinishReason:    r.FinishReason,
+			UsageReal:       r.UsageReal,
+			StartAbs:        r.StartAbs,
+			FirstAbs:        r.FirstAbs,
+			LastAbs:         r.LastAbs,
+			Err:             r.Err,
 		})
 	}
 	return mp

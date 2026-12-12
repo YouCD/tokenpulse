@@ -481,6 +481,24 @@ default header margin */
   flex: 1;
 }
 
+/* Bulk bar: keep the count label and the action buttons at their natural
+   width; wrapping (.bulkbar flex-wrap) moves whole items to the next line
+   rather than shrinking them into unreadable slivers. */
+.bulk-count {
+  white-space: nowrap;
+}
+
+.bulkbar > .el-button,
+.bulkbar > .el-dropdown {
+  flex-shrink: 0;
+}
+
+/* Icon-only action buttons: trim the horizontal padding so the cluster stays
+   narrow enough for the 352px sidebar column to hold it on one line. */
+.bulkbar .el-button {
+  padding: 5px 8px;
+}
+
 .bench-grid {
   display: grid;
   grid-template-columns: 362px minmax(0, 1fr);
@@ -1377,6 +1395,9 @@ bold label */
 .bulkbar {
   display: flex;
   align-items: center;
+  /* Narrow sidebars must wrap the action buttons to a second line instead of
+     squeezing them past the bar's right border (取消 getting clipped). */
+  flex-wrap: wrap;
   gap: 8px;
   padding: 9px 11px;
   border: 1px solid color-mix(in srgb, var(--cyan) 40%, transparent);

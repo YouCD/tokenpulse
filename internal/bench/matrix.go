@@ -84,6 +84,13 @@ type MatrixRunner struct {
 	eventCh  chan<- any // SSE event channel
 	stopFlag chan struct{}
 	mu       sync.Mutex
+
+	// rttS is the network RTT baseline (seconds) measured once at run start.
+	// Written by Run before iterateMatrix starts and only read afterwards,
+	// on the same goroutine — no synchronisation needed. 0 means the probe
+	// failed: net-caliber figures are left unset rather than computed against
+	// a fabricated baseline.
+	rttS float64
 }
 
 // NewMatrixRunner creates a new matrix runner.
@@ -133,6 +140,7 @@ func (mr *MatrixRunner) Run(ctx context.Context) (*MatrixResult, error) {
 	// never got an answer, which is worth an explicit warning: every TTFT in the
 	// run will be inflated by an unknown amount.
 	if rtt > 0 {
+		mr.rttS = rtt
 		log.GetLogger().Infof("run %s: network RTT baseline %.1fms (%d probes)", mr.results.RunID, rtt*1000, 5)
 		mr.emitStatus(fmt.Sprintf("网络往返基线 %.0f ms", rtt*1000))
 	} else {

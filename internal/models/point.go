@@ -12,8 +12,37 @@ type Point struct {
 	AllOK        bool    `json:"all_ok"`
 	PromptTokens int     `json:"prompt_tokens"` // Average prompt tokens
 	TTFTS        float64 `json:"ttft_ms"`       // Max TTFT across requests (ms)
-	PrefillTokS  float64 `json:"prefill_tok_s"` // PromptTokens / TTFTS
+	PrefillTokS  float64 `json:"prefill_tok_s"` // PromptTokens / TTFTS (gross)
 	DecodeTokS   float64 `json:"decode_tok_s"`  // Σout_tokens / Σdecode_window
+
+	// Net-caliber figures ported from LLM-SPEED's detail table. They refine
+	// the gross metrics above rather than replace them: gross stays the raw
+	// measurement, net deducts the known contamination (network RTT on the
+	// prefill side, transport/scheduling stalls on the decode side).
+
+	// PrefillNetTokS is the net prefill speed: prompt tokens ÷ (TTFT − RTT
+	// baseline), the deduction capped at half of TTFT so a jittery baseline
+	// cannot explode the figure on small prompts. 0 when the RTT baseline was
+	// not measured — consumers fall back to PrefillTokS.
+	PrefillNetTokS float64 `json:"prefill_net_tok_s,omitempty"`
+	// DecodeTokSAdj is the net decode speed: the mean of the per-request
+	// gap-corrected rates. Produced for conc=1 points only — under a
+	// concurrent batch the requests share server resources, so per-request
+	// stalls are observation noise, not a reading to correct.
+	DecodeTokSAdj float64 `json:"decode_tok_s_adj,omitempty"`
+	// DecodeTimeMs is the decode total time: Σ per-request decode windows.
+	// The net/average decode times are derived from it on the frontend.
+	DecodeTimeMs float64 `json:"decode_time_ms,omitempty"`
+	// RttMs is the network RTT baseline (ms) behind this point's net figures,
+	// quoted in the frontend tooltips.
+	RttMs float64 `json:"rtt_ms,omitempty"`
+
+	// Stall diagnostics (conc=1 only, mirrored from the single request): the
+	// cumulative time of inter-block gaps ≥ stallThresholdS, their count, and
+	// the single longest gap. Advisory — like anomalies, they never flip AllOK.
+	StallMs    float64 `json:"stall_ms,omitempty"`
+	StallCount int     `json:"stall_count,omitempty"`
+	MaxGapMs   float64 `json:"max_gap_ms,omitempty"`
 
 	// Detailed request results
 	Reqs []*RequestResult `json:"reqs"`
@@ -36,7 +65,21 @@ type RequestResult struct {
 	TTFT         float64 `json:"ttft_ms"`
 	DecodeWindow float64 `json:"decode_window_ms"`
 	DecodeSpeed  float64 `json:"decode_tok_s"`
-	FinishReason string  `json:"finish_reason"`
+
+	// Net-caliber decode figures (conc=1 only, see Point.DecodeTokSAdj).
+	// DecodeWindowAdj is the gap-corrected window: every inter-block gap
+	// contributes at most decodeGapCapS to it, so transport/scheduling stalls
+	// beyond the cap stop dragging the window. DecodeSpeedAdj is the net rate
+	// out_tokens ÷ corrected window.
+	DecodeWindowAdj float64 `json:"decode_window_adj_ms,omitempty"`
+	DecodeSpeedAdj  float64 `json:"decode_tok_s_adj,omitempty"`
+	// Stall diagnostics: longest single inter-block gap, cumulative stall time
+	// (gaps ≥ stallThresholdS) and their count.
+	MaxGapMs   float64 `json:"max_gap_ms,omitempty"`
+	StallMs    float64 `json:"stall_ms,omitempty"`
+	StallCount int     `json:"stall_count,omitempty"`
+
+	FinishReason string `json:"finish_reason"`
 	// HTTPStatus records the gateway's HTTP status when the request failed at
 	// the transport level (0 = no HTTP response). The matrix's fatal-error
 	// breaker classifies on it: a 4xx rejection (bad model id, bad auth) will
