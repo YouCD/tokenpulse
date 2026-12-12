@@ -403,7 +403,6 @@ default header margin */
 .live-chip {
   display: flex;
   align-items: center;
-  gap: 8px;
   font-family: var(--mono);
   font-size: 11.5px;
   color: var(--green);
@@ -413,6 +412,8 @@ default header margin */
   border-radius: 20px;
 }
 
+/* Spacing via child margins, not flex `gap`: the chip must keep visible
+   separation between dot / label / timer even if the flex gap is lost. */
 .pulse-dot {
   width: 7px;
   height: 7px;
@@ -420,6 +421,11 @@ default header margin */
   background: var(--green);
   box-shadow: 0 0 8px var(--green);
   animation: pulse 1s ease-in-out infinite;
+  margin-right: 8px;
+}
+
+.live-chip .lc-t {
+  margin-right: 8px;
 }
 
 .snd-btn.on {
@@ -1416,6 +1422,17 @@ bold label */
   font-size: 12.5px;
   font-weight: 600;
   flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  overflow: hidden;
+}
+
+/* Truncation belongs to the model ID: the timestamp must always render in
+   full (it is what separates re-runs of the same model), so only .rc2-mid
+   may ellipsize. */
+.rc2-mid {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1429,10 +1446,12 @@ bold label */
   font-weight: 400;
   color: var(--faint);
   letter-spacing: 0;
-}
-
-.rc-noteic {
-  color: var(--amber);
+  flex: none;
+  white-space: nowrap;
+  /* Park the timestamp at the right edge of the title row; padding keeps a
+     minimal breath gap when the model id is short enough to not truncate. */
+  margin-left: auto;
+  padding-left: 6px;
 }
 
 .rc2-stat {

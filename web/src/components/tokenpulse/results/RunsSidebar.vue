@@ -137,14 +137,8 @@
                      below — they all read as themed popups now. -->
                 <el-tooltip :content="run.name" placement="top">
                   <span class="rc2-name"
-                    >{{ run.modelId
-                    }}<span class="rc2-ts"> · {{ formatStampShort(run.createdAt) }}</span></span
+                    ><span class="rc2-mid">{{ run.modelId }}</span><span class="rc2-ts">{{ formatStampShort(run.createdAt) }}</span></span
                   >
-                </el-tooltip>
-                <el-tooltip v-if="run.note" content="含备注" placement="top">
-                  <el-icon class="rc-noteic" style="color: var(--amber)">
-                    <Notebook />
-                  </el-icon>
                 </el-tooltip>
               </el-col>
               <el-col :span="4" class="rc-del-col">
@@ -283,7 +277,6 @@ import {
   Switch,
   Delete,
   Download,
-  Notebook,
   Folder,
   FolderAdd,
   Close,

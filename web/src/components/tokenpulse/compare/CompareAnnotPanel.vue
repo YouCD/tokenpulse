@@ -26,7 +26,7 @@
           <span class="meta-l">模型 ID</span>
           <span class="annot-val mono">{{ run.modelId || '—' }}</span>
         </div>
-        <div class="annot-row">
+        <div class="annot-row annot-row-stack">
           <span class="meta-l">备注</span>
           <span class="annot-val annot-note">{{ run.note || '—' }}</span>
         </div>
@@ -62,6 +62,18 @@ const props = defineProps<{
   align-items: baseline;
   justify-content: space-between;
   gap: 10px;
+}
+
+/* 备注单独占上下两行：标签一行、内容一行全宽左对齐，
+   长备注不再被挤在右侧窄列里换行。 */
+.annot-row-stack {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.annot-row-stack .annot-val {
+  text-align: left;
 }
 
 .annot-row + .annot-row {

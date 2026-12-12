@@ -28,7 +28,11 @@
             重测失败档（{{ failedCount }}）
           </el-button>
         </el-tooltip>
-        <el-tooltip content="按实测偏差校正重测（新建 run）" placement="top">
+        <el-tooltip
+          v-if="needsRecheck && recheckEnabled"
+          content="按实测偏差校正重测（新建 run）"
+          placement="top"
+        >
           <el-button
             size="small"
             class="recheck-btn"
@@ -119,7 +123,7 @@ import { formatClock, formatDuration, formatStamp, scenarioShort } from '../form
 import { runAvg } from '../avg'
 import RunAvgTiles from '../common/RunAvgTiles.vue'
 import type { Run } from '../store'
-import type { BenchRow as Row } from '../api'
+import { type BenchRow as Row, ctxMarked, statusAnomalies } from '../api'
 
 const props = defineProps<{
   run: Run
@@ -144,6 +148,19 @@ const recheckEnabled = computed(() =>
 const failedCount = computed(
   () => ((props.run?.rows || []) as { ok: boolean }[]).filter((r) => !r.ok).length,
 )
+
+// The calibration re-measure button is for runs that actually have something
+// to converge: failed tiers, non-context anomalies (decode/output guards), or
+// context-tier deviations/shorts/overflows. A fully clean run has nothing to
+// correct, so the button stays hidden instead of inviting pointless re-runs.
+const needsRecheck = computed(() => {
+  const rows = (props.run?.rows || []) as Row[]
+  return (
+    failedCount.value > 0 ||
+    rows.some((r) => statusAnomalies(r).length > 0) ||
+    rows.some((r) => ctxMarked(r))
+  )
+})
 
 const runModelId = ref('')
 const runNote = ref('')

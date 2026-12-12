@@ -28,7 +28,8 @@
       <div v-for="g in legendGroups" :key="g.runId" class="cmp-legend-group">
         <span class="clg-run">
           <span class="clg-dot" :style="{ background: g.color }"></span>
-          <b>{{ g.name }}</b>
+          <b>{{ g.model }}</b>
+          <span class="clg-time">{{ g.time }}</span>
         </span>
         <button
           v-for="item in g.items"
@@ -54,7 +55,7 @@
 import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import { TrendCharts } from '@element-plus/icons-vue'
 import { cssVar, chartTooltipStyle } from '../../../theme'
-import { formatLength, scenarioShort } from '../format'
+import { formatLength, formatStampShort, scenarioShort } from '../format'
 import { METRICS, type CmpEntry } from './compareData'
 
 const props = defineProps<{
@@ -95,14 +96,23 @@ const legendGroups = computed(() => {
   const names = buildSeriesNames(props.entries)
   const groups: Array<{
     runId: string
-    name: string
+    model: string
+    time: string
     color: string
     items: Array<{ name: string; label: string }>
   }> = []
   for (const [entry, seriesName] of names) {
     let g = groups.find((x) => x.runId === entry.run.id)
     if (!g) {
-      g = { runId: entry.run.id, name: entry.run.name, color: entry.color, items: [] }
+      // Two columns like the chart tooltip: model ID left, test time right —
+      // the middle dot that used to glue them together hid both.
+      g = {
+        runId: entry.run.id,
+        model: entry.run.modelId || entry.run.name,
+        time: formatStampShort(entry.run.createdAt),
+        color: entry.color,
+        items: [],
+      }
       groups.push(g)
     }
     const sc = entry.rows[0]?.scenario
@@ -204,10 +214,12 @@ async function renderCmpChart() {
           // flat list used to repeat "model · scenario · timestamp" on every
           // line — five nearly identical rows and the actual comparison
           // (which scenario, what value) buried at the end. Now: the run is
-          // the header (marker + name), and each of its scenarios is an
-          // indented row with just the label and value.
-          const groups: Array<{ marker: string; title: string; rows: string[] }> = []
-          const byRun = new Map<string, { marker: string; title: string; rows: string[] }>()
+          // the header, each of its scenarios is an indented row with just the
+          // label and value, and the header itself is two columns — model ID
+          // on the left, test time on the right — so both stay scannable
+          // without the middle dot gluing them together.
+          const groups: Array<{ marker: string; model: string; time: string; rows: string[] }> = []
+          const byRun = new Map<string, { marker: string; model: string; time: string; rows: string[] }>()
           for (const p of arr) {
             const entry = nameToEntry.get(p.seriesName)
             const run = entry?.run
@@ -219,12 +231,17 @@ async function renderCmpChart() {
                   : `${p.value} ${meta?.unit || ''}`.trim()
             if (!run) {
               // No entry match (should not happen): fall back to a flat row.
-              groups.push({ marker: p.marker, title: p.seriesName, rows: [val] })
+              groups.push({ marker: p.marker, model: p.seriesName, time: '', rows: [val] })
               continue
             }
             let g = byRun.get(run.id)
             if (!g) {
-              g = { marker: p.marker, title: run.name, rows: [] }
+              g = {
+                marker: p.marker,
+                model: run.modelId || run.name,
+                time: formatStampShort(run.createdAt),
+                rows: [],
+              }
               byRun.set(run.id, g)
               groups.push(g)
             }
@@ -239,7 +256,14 @@ async function renderCmpChart() {
             groups
               .map(
                 (g) =>
-                  `<div style="margin-top:6px">${g.marker}<b>${g.title}</b></div>` +
+                  `<div style="margin-top:6px;display:flex;justify-content:space-between;gap:18px;align-items:baseline">` +
+                    // Fixed-width model column (115px text + marker, same as
+                    // the legend) so the timestamps of runs line up vertically.
+                    `<span style="display:flex;align-items:center;gap:6px;width:135px;min-width:0">${g.marker}<b style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${g.model}</b></span>` +
+                    (g.time
+                      ? `<span style="color:#8fa3c8;font-family:var(--mono);font-size:11px;white-space:nowrap">${g.time}</span>`
+                      : '') +
+                    `</div>` +
                   g.rows
                     .map((r) => `<div style="padding-left:18px;font-family:var(--mono)">${r}</div>`)
                     .join(''),
@@ -320,17 +344,34 @@ watch(
   gap: 6px 10px;
 }
 
-/* Run header: dot + name, one per compared run */
+/* Run header: dot + model ID (left column) + test time (right column),
+   one per compared run. The model ID truncates; the time never does. */
 .clg-run {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   font-size: 11.5px;
   color: var(--ink);
-  max-width: 320px;
+  min-width: 0;
+}
+
+/* Fixed-width model column so the time column lines up across legend
+   rows; longer IDs truncate instead of pushing the time around. */
+.clg-run b {
+  width: 115px;
+  flex: none;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.clg-time {
+  margin-left: 12px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--dim, #8fa3c8);
+  white-space: nowrap;
+  flex: none;
 }
 
 .clg-dot {

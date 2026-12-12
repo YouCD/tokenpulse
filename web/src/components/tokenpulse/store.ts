@@ -153,7 +153,7 @@ export const useTokenPulseStore = defineStore('tokenpulse', () => {
     view: 'bench',
     resultRunId: null,
     compareIds: [],
-    metric: 'decTps',
+    metric: 'pfillTps',
     lengthTab: 'avg',
     search: '',
     sort: 'custom',
