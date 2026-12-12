@@ -94,7 +94,22 @@
             </span>
           </template>
         </el-table-column>
-        <el-table-column prop="rep" label="轮次" min-width="40" align="center" />
+        <el-table-column prop="rep" label="轮次" min-width="40" align="center">
+          <template #header>
+            <el-tooltip placement="top" :show-after="120">
+              <template #content>
+                <div style="max-width: 280px; line-height: 1.5">
+                  该档位的测试次数：配置要求测 N 次即第 0…N-1 轮；用户发起的重测
+                  就地并入一次，轮次 +1（原读数在后端 point_revisions 存档）
+                </div>
+              </template>
+              <span style="cursor: help; border-bottom: 1px dashed var(--line2)">轮次</span>
+            </el-tooltip>
+          </template>
+          <template #default="{ row }">
+            <span class="mono">{{ roundCount(row) }}</span>
+          </template>
+        </el-table-column>
         <!-- Prefill/Decode 分组沿用 LLM-SPEED 明细表的列结构：Prefill 组 =
              TTFT + 速度（净口径主值，扣 RTT，毛值收悬浮）；Decode 组 =
              净速（空窗校正，带 * 标）/ 均速（原始窗口）/ 净耗时 / 总耗时。
@@ -285,7 +300,7 @@ import { calibTip, decNetTip, preCaliberTip, stallTip } from '../caliberTips'
 import AnomalyTags from '../common/AnomalyTags.vue'
 import type { Run } from '../store'
 import type { BenchRow as Row } from '../api'
-import { ctxDevAnomaly, ctxMarked, statusAnomalies } from '../api'
+import { ctxDevAnomaly, ctxMarked, roundCount, statusAnomalies } from '../api'
 import type { LiveState } from '../composables/useLiveRun'
 
 const props = defineProps<{

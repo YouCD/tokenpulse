@@ -54,6 +54,14 @@ type BenchmarkPoint struct {
 	// type/severity in SQL.
 	Anomalies string `gorm:"type:text"`
 
+	// Revision counts how many user-initiated re-measurements merged new
+	// results over this point in place (see server.mergeRecheckIntoOriginal);
+	// LastRecheckAt is the Unix time of the latest merge. The superseded
+	// values live in point_revisions, so an in-place update never destroys
+	// the record of what was originally measured.
+	Revision      int     `gorm:"default:0"`
+	LastRecheckAt float64 `gorm:"default:0"`
+
 	CreatedAt time.Time `gorm:"autoCreateTime"`
 
 	// Relationships
@@ -112,6 +120,44 @@ func (BenchmarkRequest) TableName() string {
 	return "benchmark_requests"
 }
 
+// PointRevision archives a point's values before a re-measure merges new
+// results over it in place: one row per supersession, oldest first. The run
+// list then shows the latest measurement per tier while the audit trail
+// (what was measured before, and from which re-measure run) stays queryable.
+type PointRevision struct {
+	ID       uint   `gorm:"primaryKey"`
+	RunID    string `gorm:"index;size:100;not null"`
+	PointID  uint   `gorm:"index;not null"`
+	Revision int    `gorm:"default:0"` // revision number this row supersedes
+	PrevJSON string `gorm:"type:text"` // superseded point values (metrics + anomalies + err)
+	Note     string `gorm:"size:200"`  // id of the re-measure run that merged over it
+
+	CreatedAt time.Time `gorm:"autoCreateTime"`
+}
+
+// TableName specifies the table name for PointRevision
+func (PointRevision) TableName() string {
+	return "point_revisions"
+}
+
+// SavePointRevision archives one supersession
+func SavePointRevision(rev *PointRevision) error {
+	return DB.Save(rev).Error
+}
+
+// GetPointRevisions returns a point's supersessions, oldest first
+func GetPointRevisions(pointID uint) ([]PointRevision, error) {
+	var revs []PointRevision
+	err := DB.Where("point_id = ?", pointID).Order("id ASC").Find(&revs).Error
+	return revs, err
+}
+
+// DeleteRequestsByPoint removes a point's request rows (used when a re-measure
+// merge reparents the new session's requests onto the merged point)
+func DeleteRequestsByPoint(pointID uint) error {
+	return DB.Where("point_id = ?", pointID).Delete(&BenchmarkRequest{}).Error
+}
+
 // SavePoint saves a benchmark point to the database
 func SavePoint(point *BenchmarkPoint) error {
 	return DB.Save(point).Error
@@ -152,6 +198,7 @@ func (p BenchmarkPoint) ConvertToModelsPoint() models.Point {
 		CalibCpt:            p.CalibCpt,
 		CalibSrc:            p.CalibSrc,
 		CtxScale:            p.CtxScale,
+		Revision:            p.Revision,
 		DecodeTokSAdj:       p.DecodeTokSAdj,
 		DecodeTimeMs:        p.DecodeTimeMs,
 		RttMs:               p.RttMs,

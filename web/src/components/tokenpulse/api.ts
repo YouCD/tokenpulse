@@ -105,6 +105,9 @@ export interface ApiPoint {
   calib_src?: string
   /** Filler scale applied (corrected re-measurement); absent = none. */
   ctx_scale?: number
+  /** User-initiated re-measurements merged over this point in place;
+   *  absent/0 = none. Superseded values archived server-side. */
+  revision?: number
   /** Net decode speed: mean of the per-request gap-corrected rates (conc=1
    *  only). Fall back to decode_tok_s. */
   decode_tok_s_adj?: number
@@ -447,6 +450,9 @@ export interface BenchRow {
   /** Latest first-token time (Unix seconds, 0 when none streamed): the
    *  fallback end for attempts that died before completing (400 rejects). */
   firstAbs: number
+  /** User-initiated re-measurements merged over this point in place; 0 = none.
+   *  Superseded values are archived server-side (point_revisions). */
+  revision: number
 }
 
 /** Map a backend point (SSE `point` event or GET /api/runs/:id) to a BenchRow.
@@ -474,6 +480,13 @@ export function ctxMarked(r: BenchRow): boolean {
   )
 }
 
+/** Round count for a row: the tier's test count per the user's definition —
+ *  repeats required by the config enumerate 0…N-1, and each in-place
+ *  re-measure merge adds +1. */
+export function roundCount(r: BenchRow): number {
+  return r.rep + r.revision
+}
+
 /** Anomalies for the status column: everything except the tier-deviation tag. */
 export function statusAnomalies(r: BenchRow): ApiAnomaly[] {
   return (r.anomalies || []).filter((a) => a.type !== 'ctx_deviation')
@@ -499,6 +512,7 @@ export function pointToRow(p: ApiPoint): BenchRow {
     startAbs,
     lastAbs,
     firstAbs,
+    revision: p.revision || 0,
     scenario: p.scenario || '',
     len: p.ctx,
     rep: p.rep,

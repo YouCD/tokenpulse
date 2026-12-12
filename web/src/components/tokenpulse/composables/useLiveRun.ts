@@ -73,7 +73,10 @@ export function useLiveRun() {
     statusMsgs: [],
   })
 
-  const liveActive = computed(() => store.liveRun.active)
+  // Single source of truth for “is a run live”: the local live state every
+  // handler (start/stop/SSE) mutates. The store copy was never written by
+  // anyone, so a guard reading it made the stop button a silent no-op.
+  const liveActive = computed(() => live.value.active)
   const liveRunId = computed(() => store.liveRun.id)
   const liveTime = ref(0)
 
@@ -259,7 +262,10 @@ export function useLiveRun() {
         // status) once the refreshed list contains it, so the records header
         // stops showing the live 测速运行 placeholder after the end.
         const persisted = store.runs.find((r) => r.id === runId)
-        if (persisted) live.value.run = persisted
+        // A hidden re-measure run (merged in place) never appears in the list:
+        // drop the placeholder so the records panel falls back to the source
+        // run, whose rows now carry the merged numbers.
+        live.value.run = persisted || null
         ElMessage.info('测速任务已停止')
       },
       onFinished: async () => {
@@ -283,12 +289,15 @@ export function useLiveRun() {
           /* list refresh is best-effort */
         }
         const persisted = store.runs.find((r) => r.id === runId)
-        if (persisted) live.value.run = persisted
+        // Same as onStopped: a hidden re-measure run never appears in the list,
+        // so drop the placeholder and let the source run (merged in place) speak.
+        const rowCount = live.value.run?.rows.length || 0
+        live.value.run = persisted || null
         if (live.value.firstErr) {
           // Circuit-breaker abort: the run ended early, "完成" would be a lie.
           ElMessage.error('测速任务已中止，结果仅供参考')
         } else {
-          ElMessage.success(`测速任务完成 (${live.value.run?.rows.length || 0} 个测试点)`)
+          ElMessage.success(`测速任务完成 (${rowCount} 个测试点)`)
         }
       },
       onError: (error) => {
@@ -372,7 +381,13 @@ export function useLiveRun() {
       live.value.cancelled = true
       try {
         await api.stopRun(id)
-        stopEventSubscription()
+        // Optimistic status flip so the press is visible at once, and keep the
+        // SSE subscription alive until the server's 'stopped' event arrives:
+        // onStopped is what refreshes the list and swaps the placeholder run
+        // for the persisted record. Tearing the subscription down here would
+        // leave sidebar/records on the stale running state until a manual
+        // refresh — the run stops server-side, the screen just never hears.
+        if (live.value.run) live.value.run.status = 'cancelled'
         store.updateLiveRun({ id: null })
         ElMessage.info('测速任务已停止')
       } catch (error) {

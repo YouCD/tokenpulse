@@ -55,6 +55,7 @@ import { Switch } from '@element-plus/icons-vue'
 import { formatLength, formatTps, scenarioShort, toCsv } from '../format'
 import type { Run } from '../store'
 import type { BenchRow as Row } from '../api'
+import { roundCount } from '../api'
 import ComparePicker from './ComparePicker.vue'
 import CompareChartPanel from './CompareChartPanel.vue'
 import CompareTablesPanel from './CompareTablesPanel.vue'
@@ -154,7 +155,7 @@ function exportComparison() {
         e.run.modelId,
         ...(multi ? [scenarioShort(r.scenario)] : []),
         formatLength(r.len),
-        r.rep.toString(),
+        roundCount(r).toString(),
         r.ok ? (r.ttft / 1000).toFixed(3) : '—',
         r.ok ? formatTps(r.pfillTps) : '—',
         r.ok ? formatTps(r.decTps) : '—',

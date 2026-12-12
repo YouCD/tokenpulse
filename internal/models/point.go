@@ -36,6 +36,10 @@ type Point struct {
 	CalibSrc string  `json:"calib_src,omitempty"`
 	// Filler scale applied to this point (corrected re-measurement); 0/absent = none.
 	CtxScale float64 `json:"ctx_scale,omitempty"`
+	// Revision counts the user-initiated re-measurements merged over this
+	// point in place; 0/absent = never re-measured. Superseded values are
+	// archived in point_revisions (never lost by the merge).
+	Revision int `json:"revision,omitempty"`
 	// DecodeTokSAdj is the net decode speed: the mean of the per-request
 	// gap-corrected rates. Produced for conc=1 points only — under a
 	// concurrent batch the requests share server resources, so per-request

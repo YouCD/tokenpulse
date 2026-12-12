@@ -42,10 +42,27 @@ type MatrixConfig struct {
 	// when the tier's own build history predicts a char count; it wins over
 	// CtxScale and over ledger sizing for that tier.
 	CtxChars map[string]int `json:"ctx_chars,omitempty"`
+	// RecheckOf names the run this run re-measures for: on completion its
+	// results merge into that run's rows in place (server side), while this
+	// run stays hidden from the run list as an audit source.
+	RecheckOf *RecheckMeta `json:"recheck_of,omitempty"`
 	// Density persists the cross-run density ledger (SQLite in production);
 	// nil disables ledger construction entirely. Set programmatically, never
 	// serialized into stored configs.
 	Density DensityStore `json:"-"`
+}
+
+// RecheckMeta is the merge contract for an in-place re-measure: the source
+// run id plus the (scenario, ctx) tiers whose results replace the source rows.
+type RecheckMeta struct {
+	RunID   string          `json:"run_id"`
+	Targets []RecheckTarget `json:"targets"`
+}
+
+// RecheckTarget names one merged tier
+type RecheckTarget struct {
+	Scenario string `json:"scenario"`
+	Ctx      int    `json:"ctx"`
 }
 
 // Public returns the credential-free view of the configuration. This is what

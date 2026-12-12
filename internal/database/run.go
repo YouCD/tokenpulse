@@ -37,6 +37,11 @@ type BenchmarkRun struct {
 	// CtxScale persists the corrected re-measurement filler scales (JSON map
 	// "scenario:tier" → multiplier) of the run that started it; "" = none.
 	CtxScale string `gorm:"type:text"`
+	// RecheckOf marks this run as a re-measure audit source: JSON
+	// {"run_id":…, "targets":[…]} naming the run whose rows its results merge
+	// into in place. The run list hides such rows (the source card carries the
+	// merged numbers and the revision count).
+	RecheckOf string `gorm:"type:text"`
 
 	// Results summary
 	TotalPoints     int  `gorm:"default:0"`
@@ -92,6 +97,11 @@ func ListRuns(limit int, offset int, status string) ([]BenchmarkRun, int64, erro
 
 	query := DB.Model(&BenchmarkRun{})
 
+	// Re-measure runs are audit sources, not user-facing records: their
+	// results merge into the source run in place, so the list hides them
+	// (the source card carries the merged numbers + revision count).
+	query = query.Where("COALESCE(recheck_of, '') = ''")
+
 	if status != "" {
 		query = query.Where("status = ?", status)
 	}
@@ -121,6 +131,10 @@ func DeleteRunCascade(runID string) error {
 			return err
 		}
 		if err := tx.Where("run_id = ?", runID).Delete(&BenchmarkPoint{}).Error; err != nil {
+			return err
+		}
+		// Supersession audit rows belong to the source run: cascade them too.
+		if err := tx.Where("run_id = ?", runID).Delete(&PointRevision{}).Error; err != nil {
 			return err
 		}
 		if err := tx.Where("run_id = ?", runID).Delete(&BenchmarkRun{}).Error; err != nil {

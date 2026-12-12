@@ -100,9 +100,6 @@ export interface LiveRun {
   modelId: string
   status: 'pending' | 'running' | 'done' | 'error'
   wallT0: number
-  active: boolean
-  cancelled: boolean
-  completed: boolean
   config: any
   metrics: {
     ttft: number
@@ -214,9 +211,6 @@ export const useTokenPulseStore = defineStore('tokenpulse', () => {
     modelId: '',
     status: 'pending',
     wallT0: 0,
-    active: false,
-    cancelled: false,
-    completed: false,
     config: null,
     metrics: {
       ttft: 0,

@@ -113,7 +113,11 @@
             </span>
           </template>
         </el-table-column>
-        <el-table-column prop="rep" label="轮次" width="80" />
+        <el-table-column prop="rep" label="轮次" width="80">
+          <template #default="{ row }">
+            <span class="mono">{{ roundCount(row) }}</span>
+          </template>
+        </el-table-column>
         <el-table-column label="Prompt tok" width="110">
           <template #default="{ row }">
             <span class="mono">{{ formatInt(row.promptTokens) }}</span>
@@ -306,7 +310,11 @@
             </span>
           </template>
         </el-table-column>
-        <el-table-column prop="rep" label="轮次" width="80" />
+        <el-table-column prop="rep" label="轮次" width="80">
+          <template #default="{ row }">
+            <span class="mono">{{ roundCount(row) }}</span>
+          </template>
+        </el-table-column>
         <el-table-column prop="err" label="错误信息" />
         <el-table-column v-if="recheckEnabled" label="" width="52" align="center">
           <template #default="{ row }">
@@ -344,7 +352,7 @@ import { runAvg, type RunAvg } from '../avg'
 import AnomalyTags from '../common/AnomalyTags.vue'
 import type { Run } from '../store'
 import type { BenchRow as Row } from '../api'
-import { ctxDevAnomaly, ctxMarked, statusAnomalies } from '../api'
+import { ctxDevAnomaly, ctxMarked, roundCount, statusAnomalies } from '../api'
 import { buildTtftOption, buildDecodeOption, type LenAvg } from './chartOptions'
 
 const props = defineProps<{

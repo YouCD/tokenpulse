@@ -318,6 +318,7 @@ func (s *Server) startRun(cfg bench.MatrixConfig) string {
 		Thinking:      cfg.Thinking,
 		TimeoutS:      cfg.TimeoutS,
 		CtxScale:      ctxScaleJSON(cfg.CtxScale),
+		RecheckOf:     recheckOfJSON(cfg.RecheckOf),
 	}
 	if err := database.SaveRun(placeholder); err != nil {
 		log.GetLogger().Errorf("Failed to insert running placeholder for %s: %v", runID, err)
@@ -342,6 +343,12 @@ func (s *Server) startRun(cfg bench.MatrixConfig) string {
 		} else {
 			// Save results to database
 			s.saveRunToDatabase(runID, cfg, results)
+			// A re-measure run merges its results onto the source run in place
+			// (superseded values archived in point_revisions); a stopped or
+			// circuit-broken re-measure must not overwrite the source rows.
+			if cfg.RecheckOf != nil && !results.Stopped && results.Err == "" {
+				s.mergeRecheckIntoOriginal(cfg.RecheckOf, runID)
+			}
 		}
 
 		// Send final event
@@ -360,6 +367,169 @@ func (s *Server) startRun(cfg bench.MatrixConfig) string {
 	})
 
 	return runID
+}
+
+// recheckOfJSON serializes the merge contract for storage; nil persists as "".
+func recheckOfJSON(m *bench.RecheckMeta) string {
+	if m == nil {
+		return ""
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+// mergeRecheckIntoOriginal applies a finished re-measure run's results onto the
+// source run in place: each targeted tier's point row is updated with the new
+// session's measurements (the source run keeps its identity, card and config),
+// the superseded values are archived in point_revisions, and the old request
+// rows are replaced by the new session's requests reparented onto the merged
+// point. Run-level aggregates are recomputed from the merged points. The
+// re-measure run itself stays in the database as an audit source but is hidden
+// from the run list (see database.ListRuns).
+func (s *Server) mergeRecheckIntoOriginal(meta *bench.RecheckMeta, recheckRunID string) {
+	origID := meta.RunID
+	if origID == "" {
+		return
+	}
+	origRow, err := database.GetRun(origID)
+	if err != nil || origRow == nil {
+		log.GetLogger().Warnf("recheck merge skipped: source run %s not found", origID)
+		return
+	}
+	rcPts, err := database.GetPointsWithRequests(recheckRunID)
+	if err != nil {
+		log.GetLogger().Errorf("recheck merge: load recheck run %s: %v", recheckRunID, err)
+		return
+	}
+	origPts, err := database.GetPoints(origID)
+	if err != nil {
+		log.GetLogger().Errorf("recheck merge: load source run %s: %v", origID, err)
+		return
+	}
+	tset := map[string]bool{}
+	for _, t := range meta.Targets {
+		tset[fmt.Sprintf("%s:%d", t.Scenario, t.Ctx)] = true
+	}
+	merged := 0
+	for i := range origPts {
+		p := &origPts[i]
+		key := fmt.Sprintf("%s:%d", p.Scenario, p.Ctx)
+		if len(tset) > 0 && !tset[key] {
+			continue
+		}
+		// Pair by rep: with repeats > 1 each session round merges onto its own
+		// row, so rep + revision stays unique per row (the displayed 轮次).
+		var rc, fallback *database.BenchmarkPoint
+		for j := range rcPts {
+			q := &rcPts[j]
+			if q.Scenario != p.Scenario || q.Ctx != p.Ctx {
+				continue
+			}
+			if q.Rep == p.Rep {
+				rc = q
+				break
+			}
+			if fallback == nil {
+				fallback = q
+			}
+		}
+		if rc == nil {
+			rc = fallback
+		}
+		if rc == nil {
+			continue
+		}
+		// Archive the superseded values before overwriting: the merge must never
+		// destroy the record of what was originally measured.
+		prev, _ := json.Marshal(map[string]any{
+			"all_ok": p.AllOK, "prompt_tokens": p.PromptTokens, "ttft_s": p.TTFTS,
+			"prefill_tok_s": p.PrefillTokS, "decode_tok_s": p.DecodeTokS,
+			"calib_cpt": p.CalibCpt, "calib_src": p.CalibSrc, "ctx_scale": p.CtxScale,
+			"anomalies": p.Anomalies, "err": p.Err,
+		})
+		if err := database.SavePointRevision(&database.PointRevision{
+			RunID: origID, PointID: p.ID, Revision: p.Revision + 1,
+			PrevJSON: string(prev), Note: recheckRunID,
+		}); err != nil {
+			log.GetLogger().Errorf("recheck merge: archive revision for point %d: %v", p.ID, err)
+		}
+		// In-place update: the merged session's measurements replace the row.
+		p.Model = rc.Model
+		p.AllOK = rc.AllOK
+		p.PromptTokens = rc.PromptTokens
+		p.TTFTS = rc.TTFTS
+		p.PrefillTokS = rc.PrefillTokS
+		p.DecodeTokS = rc.DecodeTokS
+		p.PrefillNetTokS = rc.PrefillNetTokS
+		p.CacheHit = rc.CacheHit
+		p.PrefillUncached = rc.PrefillUncached
+		p.CalibCpt = rc.CalibCpt
+		p.CalibSrc = rc.CalibSrc
+		p.CtxScale = rc.CtxScale
+		p.DecodeTokSAdj = rc.DecodeTokSAdj
+		p.DecodeTimeMs = rc.DecodeTimeMs
+		p.RttMs = rc.RttMs
+		p.StallMs = rc.StallMs
+		p.StallCount = rc.StallCount
+		p.MaxGapMs = rc.MaxGapMs
+		p.TotalS = rc.TotalS
+		p.Err = rc.Err
+		p.Anomalies = rc.Anomalies
+		p.Revision++
+		p.LastRecheckAt = float64(time.Now().Unix())
+		if err := database.SavePoint(p); err != nil {
+			log.GetLogger().Errorf("recheck merge: update point %d: %v", p.ID, err)
+			continue
+		}
+		// Requests: the old session's rows go, the new session's rows are
+		// reparented onto the merged point under the source run id.
+		if err := database.DeleteRequestsByPoint(p.ID); err != nil {
+			log.GetLogger().Errorf("recheck merge: drop old requests for point %d: %v", p.ID, err)
+		}
+		for _, r := range rc.Requests {
+			r.ID = 0
+			r.PointID = p.ID
+			r.RunID = origID
+			if err := database.SaveRequest(&r); err != nil {
+				log.GetLogger().Errorf("recheck merge: save request: %v", err)
+			}
+		}
+		merged++
+	}
+	// Recompute run-level aggregates from the merged points.
+	var totalDecode, totalPrefill, totalTTFT float64
+	var pointCount int
+	allOK := true
+	for _, p := range origPts {
+		if p.AllOK {
+			totalDecode += p.DecodeTokS
+			totalPrefill += p.PrefillTokS
+			totalTTFT += p.TTFTS
+			pointCount++
+		} else {
+			allOK = false
+		}
+	}
+	if pointCount > 0 {
+		totalDecode /= float64(pointCount)
+		totalPrefill /= float64(pointCount)
+		totalTTFT /= float64(pointCount)
+	}
+	origRow.TotalPoints = len(origPts)
+	origRow.CompletedPoints = pointCount
+	origRow.FailedPoints = len(origPts) - pointCount
+	origRow.AllOK = allOK
+	origRow.AvgDecodeSpeed = totalDecode
+	origRow.AvgPrefillSpeed = totalPrefill
+	origRow.AvgTTFT = totalTTFT
+	if err := database.SaveRun(origRow); err != nil {
+		log.GetLogger().Errorf("recheck merge: save source run %s: %v", origID, err)
+		return
+	}
+	log.GetLogger().Infof("recheck merge: %d point(s) of run %s updated in place from run %s", merged, origID, recheckRunID)
 }
 
 // ctxScaleJSON serializes a corrected re-measurement scale map for storage;
@@ -426,6 +596,9 @@ func (s *Server) handleRecheckDeviation(c *gin.Context) {
 	cfg.APIKey = resolveGatewayKey(row)
 	cfg.CtxScale = scales
 	cfg.CtxChars = chars
+	// Merge contract: the re-measure run's results land back on this run's rows
+	// in place (no targets = every tier the re-measure run measures).
+	cfg.RecheckOf = &bench.RecheckMeta{RunID: runID}
 
 	newID := s.startRun(cfg)
 	log.GetLogger().Infof("recheck of run %s started as %s with chars=%v scales=%v", runID, newID, cfg.CtxChars, cfg.CtxScale)
@@ -579,6 +752,11 @@ func (s *Server) handleRecheckTier(c *gin.Context) {
 	if len(scales) > 0 {
 		cfg.CtxScale = scales
 	}
+	// Merge contract: results land back on this run's single-tier row in place.
+	cfg.RecheckOf = &bench.RecheckMeta{
+		RunID:   runID,
+		Targets: []bench.RecheckTarget{{Scenario: body.Scenario, Ctx: body.Ctx}},
+	}
 
 	newID := s.startRun(cfg)
 	log.GetLogger().Infof("tier recheck of run %s (%s/%d) started as %s with chars=%v scales=%v", runID, body.Scenario, body.Ctx, newID, cfg.CtxChars, cfg.CtxScale)
@@ -621,6 +799,7 @@ func (s *Server) handleRecheckFailed(c *gin.Context) {
 	var contexts []int
 	ctxSeen := map[int]bool{}
 	var failedPts []models.Point
+	var targets []bench.RecheckTarget
 	repMap := map[string]int{}
 	hist := tierHistory(row)
 	for _, r := range rows {
@@ -638,6 +817,7 @@ func (s *Server) handleRecheckFailed(c *gin.Context) {
 				ctxSeen[r.Ctx] = true
 				contexts = append(contexts, r.Ctx)
 			}
+			targets = append(targets, bench.RecheckTarget{Scenario: r.Scenario, Ctx: r.Ctx})
 		}
 		failedPts = append(failedPts, models.Point{Scenario: r.Scenario, Ctx: r.Ctx, PromptTokens: r.PromptTokens})
 	}
@@ -680,6 +860,8 @@ func (s *Server) handleRecheckFailed(c *gin.Context) {
 	if len(scales) > 0 {
 		cfg.CtxScale = scales
 	}
+	// Merge contract: results land back on this run's failed-tier rows in place.
+	cfg.RecheckOf = &bench.RecheckMeta{RunID: runID, Targets: targets}
 
 	newID := s.startRun(cfg)
 	log.GetLogger().Infof("failed-tier recheck of run %s (%v @ %v) started as %s with chars=%v scales=%v", runID, scenarios, contexts, newID, cfg.CtxChars, cfg.CtxScale)
