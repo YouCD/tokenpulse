@@ -19,8 +19,8 @@ export function isValidLength(len: number): boolean {
 // so a typo here would render one label in the UI while sending a different
 // prompt to the model. Add a backend scenario before offering it here.
 export const SCENARIOS: Array<{ id: string; label: string }> = [
-  { id: 'creative', label: '创意写作' },
-  { id: 'code', label: '代码生成' },
+  { id: 'creative', label: '写作' },
+  { id: 'code', label: '开发' },
 ]
 
 export function isValidScenario(id: string): boolean {
@@ -28,7 +28,7 @@ export function isValidScenario(id: string): boolean {
 }
 
 // Compact scenario label for table cells, where the full SCENARIOS label
-// (创意写作 / 代码生成) is too wide. Unknown ids fall through to the raw id
+// (写作 / 开发) is too wide. Unknown ids fall through to the raw id
 // rather than to a placeholder: an unrecognised value means the backend ran a
 // prompt this UI has never seen, and showing the raw id is the honest outcome.
 export function scenarioShort(id: string): string {
@@ -69,6 +69,16 @@ export function formatStampShort(ts: number): string {
   return `${p(d.getMonth() + 1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(
     d.getSeconds(),
   )}`
+}
+
+/** Clock face (HH:MM:SS local) for a Unix-seconds timestamp: scenario spans
+ *  read as a wall-clock window ("21:33:05 → 21:34:12"), not a full stamp.
+ *  0 renders as an em dash so missing timestamps stay visible as missing. */
+export function formatClock(unixSec: number): string {
+  if (!unixSec) return '—'
+  const d = new Date(unixSec * 1000)
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
 }
 
 /**

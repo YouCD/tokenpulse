@@ -98,11 +98,11 @@ func TestCheckEarlyStop(t *testing.T) {
 func TestCheckTTFTAnomaly(t *testing.T) {
 	detector := NewAnomalyDetector()
 
-	// Test with physically impossible TTFT (too fast)
-	// 10000 tokens / 0.1s = 100000 tok/s, which is > 1000 tok/s
+	// Test with glitched timing (too fast to be a real prefill)
+	// 10000 tokens / 1ms = 1e7 tok/s, above the 1e6 tripwire
 	result := &RequestResult{
 		OutTokens:    100,
-		TTFT:         1.0, // 1ms for 10000 tokens = impossible
+		TTFT:         1.0, // 1ms for 10000 tokens: no real prefill is this fast
 		PromptTokens: 10000,
 		DecodeWindow: 2000.0,
 	}
@@ -126,9 +126,10 @@ func TestCheckTTFTAnomaly(t *testing.T) {
 		t.Error("Expected TTFT anomaly for physically impossible ratio, got none")
 	}
 
-	// Test with reasonable TTFT (should not trigger)
+	// Test with reasonable TTFT (should not trigger): 1000 tok/s is ordinary
+	// hardware territory, far below the glitch tripwire
 	result.PromptTokens = 1000
-	result.TTFT = 1000.0 // 1000 tokens / 1s = 1000 tok/s (right at the limit)
+	result.TTFT = 1000.0 // 1000 tokens / 1s = 1000 tok/s
 
 	anomalies = detector.CheckResult(result, 1024)
 
@@ -351,19 +352,19 @@ func TestIsAnomalous(t *testing.T) {
 		t.Error("Result with empty reply should be anomalous")
 	}
 
-	// Test with truly normal result (no anomalies)
+	// Test with glitched timing (no real prefill reaches the tripwire)
 	result.OutTokens = 600 // > 50% of 1024, so no early stop
-	result.TTFT = 500.0    // 1000 tokens / 0.5s = 2000 tok/s, which is > 1000, so this is anomalous!
+	result.TTFT = 0.5      // 1000 tokens / 0.5ms = 2e6 tok/s, above the 1e6 tripwire
 	result.PromptTokens = 1000
 	result.DecodeWindow = 2000.0 // 600 tokens / 2s = 300 tok/s, which is > 10, so no stall
 
-	// This result IS anomalous due to TTFT being too fast (2000 > 1000)
+	// This result IS anomalous: TTFT too fast to be a real prefill
 	if !IsAnomalous(result, 1024, detector) {
-		t.Error("Result with too-fast TTFT should be anomalous")
+		t.Error("Result with glitched TTFT should be anomalous")
 	}
 
 	// Test with truly normal result
-	result.TTFT = 1000.0 // 1000 tokens / 1.0s = 1000 tok/s, which is exactly at the limit (not > 1000)
+	result.TTFT = 1000.0 // 1000 tokens / 1.0s = 1000 tok/s, ordinary hardware speed
 
 	if IsAnomalous(result, 1024, detector) {
 		t.Error("Truly normal result should not be anomalous")
@@ -496,3 +497,95 @@ func TestHelperFunctions(t *testing.T) {
 
 // contains function is already defined in one_test.go
 // We'll use it here without redefining
+
+func TestCheckCtxDeviation(t *testing.T) {
+	ad := NewAnomalyDetector()
+
+	// Inside ±15% the tier label is trustworthy.
+	if a := ad.CheckCtxDeviation(4096, 4096); a != nil {
+		t.Errorf("exact match should not flag, got %+v", a)
+	}
+	if a := ad.CheckCtxDeviation(4096, 4400); a != nil { // +7.4%
+		t.Errorf("within tolerance should not flag, got %+v", a)
+	}
+
+	// Missing measurement or tier: nothing to compare.
+	if a := ad.CheckCtxDeviation(0, 4096); a != nil {
+		t.Errorf("zero tier should not flag, got %+v", a)
+	}
+	if a := ad.CheckCtxDeviation(4096, 0); a != nil {
+		t.Errorf("missing measurement should not flag, got %+v", a)
+	}
+
+	// Well short of the tier: flagged as 偏短 with the measured numbers.
+	a := ad.CheckCtxDeviation(4096, 2800) // 68%
+	if a == nil {
+		t.Fatalf("short measurement should flag")
+	}
+	if a.Type != AnomalyCtxDeviation || a.Severity != "warning" {
+		t.Errorf("type/severity = %v/%v, want ctx_deviation/warning", a.Type, a.Severity)
+	}
+	if !strings.Contains(a.Message, "偏短") {
+		t.Errorf("message should say 偏短: %q", a.Message)
+	}
+	if a.Details["reported"] != 2800 || a.Details["ctx"] != 4096 {
+		t.Errorf("details = %v", a.Details)
+	}
+
+	// Well over the tier: flagged as 偏长.
+	a = ad.CheckCtxDeviation(4096, 5400) // +32%
+	if a == nil || !strings.Contains(a.Message, "偏长") {
+		t.Errorf("over-measurement should flag as 偏长, got %+v", a)
+	}
+}
+
+func TestCheckCtxShort(t *testing.T) {
+	ad := NewAnomalyDetector()
+	reqs := func(n int, pt int, real bool) []*RequestResult {
+		out := make([]*RequestResult, n)
+		for i := range out {
+			out[i] = &RequestResult{PromptTokens: pt, UsageReal: real}
+		}
+		return out
+	}
+
+	// The historical incident: 262144 tier reporting 240536 (-8.2%) must flag.
+	if a := ad.CheckCtxShort(262144, reqs(2, 240536, true)); a == nil {
+		t.Errorf("-8.2%% short should flag, got nil")
+	} else if a.Type != AnomalyCtxShort {
+		t.Errorf("want ctx_short, got %s", a.Type)
+	}
+
+	// Same-round jitter magnitude (-4%) stays quiet.
+	if a := ad.CheckCtxShort(262144, reqs(2, 251858, true)); a != nil {
+		t.Errorf("-4%% short should not flag, got %+v", a)
+	}
+
+	// Small tier: the 2048-token absolute floor protects it (-8% of 2048 = 164).
+	if a := ad.CheckCtxShort(2048, reqs(1, 1884, true)); a != nil {
+		t.Errorf("tiny absolute drop should not flag, got %+v", a)
+	}
+
+	// No real usage reported anywhere: do not judge (self-referential estimate).
+	if a := ad.CheckCtxShort(262144, reqs(2, 240536, false)); a != nil {
+		t.Errorf("without usage_real should not flag, got %+v", a)
+	}
+	// One of the successful requests lacking a real usage also blocks the vote.
+	mixed := reqs(2, 240536, true)
+	mixed[1].UsageReal = false
+	if a := ad.CheckCtxShort(262144, mixed); a != nil {
+		t.Errorf("partial usage_real should not flag, got %+v", a)
+	}
+
+	// Failed requests are excluded from the vote, not counted as short.
+	mixedErr := reqs(2, 240536, true)
+	mixedErr[1].Err = "boom"
+	if a := ad.CheckCtxShort(262144, mixedErr); a == nil {
+		t.Errorf("failed request should be excluded, short votes still flag, got nil")
+	}
+
+	// Tiers below 1024 are not judged.
+	if a := ad.CheckCtxShort(512, reqs(1, 400, true)); a != nil {
+		t.Errorf("tiny tier should not flag, got %+v", a)
+	}
+}

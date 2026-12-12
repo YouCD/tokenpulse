@@ -31,13 +31,18 @@ type BenchmarkPoint struct {
 	// the baseline itself, and the conc=1 stall diagnostics. Zero means
 	// "not produced" (e.g. the RTT probe failed), which reads back as the
 	// frontend's fallback to the gross figures.
-	PrefillNetTokS float64 `gorm:"default:0"`
-	DecodeTokSAdj  float64 `gorm:"default:0"`
-	DecodeTimeMs   float64 `gorm:"default:0"`
-	RttMs          float64 `gorm:"default:0"`
-	StallMs        float64 `gorm:"default:0"`
-	StallCount     int     `gorm:"default:0"`
-	MaxGapMs       float64 `gorm:"default:0"`
+	PrefillNetTokS  float64 `gorm:"default:0"`
+	CacheHit        int     `gorm:"default:0"`
+	PrefillUncached float64 `gorm:"default:0"`
+	CalibCpt        float64 `gorm:"default:0"`
+	CalibSrc        string  `gorm:"size:16"`
+	CtxScale        float64 `gorm:"default:0"`
+	DecodeTokSAdj   float64 `gorm:"default:0"`
+	DecodeTimeMs    float64 `gorm:"default:0"`
+	RttMs           float64 `gorm:"default:0"`
+	StallMs         float64 `gorm:"default:0"`
+	StallCount      int     `gorm:"default:0"`
+	MaxGapMs        float64 `gorm:"default:0"`
 
 	// Metadata
 	TotalS float64 `gorm:"default:0"`
@@ -131,25 +136,30 @@ func GetPointsWithRequests(runID string) ([]BenchmarkPoint, error) {
 // models.Point so the API emits snake_case json keys the frontend expects.
 func (p BenchmarkPoint) ConvertToModelsPoint() models.Point {
 	mp := models.Point{
-		Model:          p.Model,
-		Scenario:       p.Scenario,
-		Ctx:            p.Ctx,
-		Conc:           p.Conc,
-		Rep:            p.Rep,
-		AllOK:          p.AllOK,
-		PromptTokens:   p.PromptTokens,
-		TTFTS:          p.TTFTS,
-		PrefillTokS:    p.PrefillTokS,
-		DecodeTokS:     p.DecodeTokS,
-		PrefillNetTokS: p.PrefillNetTokS,
-		DecodeTokSAdj:  p.DecodeTokSAdj,
-		DecodeTimeMs:   p.DecodeTimeMs,
-		RttMs:          p.RttMs,
-		StallMs:        p.StallMs,
-		StallCount:     p.StallCount,
-		MaxGapMs:       p.MaxGapMs,
-		TotalS:         p.TotalS,
-		Err:            p.Err,
+		Model:               p.Model,
+		Scenario:            p.Scenario,
+		Ctx:                 p.Ctx,
+		Conc:                p.Conc,
+		Rep:                 p.Rep,
+		AllOK:               p.AllOK,
+		PromptTokens:        p.PromptTokens,
+		TTFTS:               p.TTFTS,
+		PrefillTokS:         p.PrefillTokS,
+		DecodeTokS:          p.DecodeTokS,
+		PrefillNetTokS:      p.PrefillNetTokS,
+		CacheHitTokens:      p.CacheHit,
+		PrefillUncachedTokS: p.PrefillUncached,
+		CalibCpt:            p.CalibCpt,
+		CalibSrc:            p.CalibSrc,
+		CtxScale:            p.CtxScale,
+		DecodeTokSAdj:       p.DecodeTokSAdj,
+		DecodeTimeMs:        p.DecodeTimeMs,
+		RttMs:               p.RttMs,
+		StallMs:             p.StallMs,
+		StallCount:          p.StallCount,
+		MaxGapMs:            p.MaxGapMs,
+		TotalS:              p.TotalS,
+		Err:                 p.Err,
 	}
 	// Anomalies round-trip through the JSON column; a corrupt or empty value
 	// simply means "none recorded" (every run saved before this feature

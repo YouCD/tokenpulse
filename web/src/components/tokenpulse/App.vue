@@ -92,6 +92,8 @@
           @start-test="startTest"
           @stop-test="stopTest"
           @update-sel="updateSel"
+          @recheck-tier="recheckTier"
+          @recheck-failed="recheckFailed"
           @add-provider="addProvider"
           @edit-provider="editProvider"
           @del-provider="delProvider"
@@ -108,6 +110,9 @@
           @toggle-compare="toggleCompare"
           @export-run="exportRun"
           @delete-run="deleteRun"
+          @recheck-run="recheckRun"
+          @recheck-tier="recheckTier"
+          @recheck-failed="recheckFailed"
           @bulk-delete="bulkDelete"
           @update-ui="updateUI"
         />
@@ -209,9 +214,16 @@ const {
 // callbacks after construction.
 const liveRun = useLiveRun()
 const runsData = useRunsData({ reattachRunning: liveRun.reattachRunning })
-liveRun.setOnRunSettled(() => void runsData.loadRunsFromBackend())
+liveRun.setOnRunSettled(() => runsData.loadRunsFromBackend())
 const { handleProviderSave, editProvider, delProvider, loadModels } = useProviders()
-const { exportRun, deleteRun, bulkDelete } = runsData
+const { exportRun, deleteRun, bulkDelete, recheckRun, recheckTier: recheckTierApi, recheckFailed } = runsData
+
+// Single-tier re-measurement entry point: failed tiers (e.g. a hard 400
+// overflow, which produces no ledger observation) get a fresh single-tier run
+// instead of waiting for a whole-matrix re-run.
+function recheckTier(p: { run_id: string; scenario: string; ctx: number }) {
+  recheckTierApi(p.run_id, p.scenario, p.ctx)
+}
 
 const live = liveRun.live
 const liveActive = liveRun.liveActive

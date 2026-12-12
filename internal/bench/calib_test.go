@@ -1,235 +1,139 @@
 package bench
 
 import (
+	"math"
 	"testing"
+	"unicode/utf8"
 )
 
-func TestBuildProbeMessages(t *testing.T) {
-	// Test with creative scenario
-	messages := buildProbeMessages("creative", "test corpus stream", 100, "abcd")
-	if len(messages) != 1 {
-		t.Fatalf("Expected 1 message, got %d", len(messages))
+func TestCptCalibLedger(t *testing.T) {
+	mr := &MatrixRunner{calibs: map[string]*cptCalib{}}
+
+	// Before anything is learned, sizing falls back to the scenario priors.
+	if got := mr.cptFor("creative"); got != 1.5 {
+		t.Errorf("cptFor(creative) = %v, want prior 1.5", got)
+	}
+	if got := mr.cptFor("code"); got != 3.9 {
+		t.Errorf("cptFor(code) = %v, want prior 3.9", got)
 	}
 
-	msg := messages[0]
-	if msg["role"] != "user" {
-		t.Errorf("Expected role 'user', got %v", msg["role"])
+	// Observations below the min-char gate are ignored (template overhead
+	// dominates tiny prompts).
+	mr.observeCpt("", "creative", 100, 100, 50, 0)
+	if mr.calibs["creative"] != nil {
+		t.Errorf("sub-gate observation should not create a ledger entry")
 	}
 
-	content, ok := msg["content"].(string)
-	if !ok {
-		t.Fatalf("Expected content to be string, got %T", msg["content"])
+	// First adopted observation seeds the ledger (obs = 6000/4000 = 1.5).
+	mr.observeCpt("", "creative", 6000, 6000, 4000, 0)
+	if c := mr.calibs["creative"]; c == nil || math.Abs(c.val-1.5) > 1e-9 {
+		t.Fatalf("first observation should seed 1.5, got %+v", mr.calibs["creative"])
 	}
 
-	// Check that the content contains the template, filler, and nonce
-	if !contains(content, "Write a detailed story") {
-		t.Errorf("Content missing creative template")
+	// Second observation blends by char weight: old 1.5 (w 6000) + obs 2.0
+	// (w 6000) → 1.75.
+	mr.observeCpt("", "creative", 6000, 6000, 3000, 0)
+	if c := mr.calibs["creative"]; math.Abs(c.val-1.75) > 1e-9 {
+		t.Errorf("blend = %v, want 1.75", c.val)
 	}
-	if !contains(content, "test corpus stream") {
-		t.Errorf("Content missing filler")
+	if c := mr.calibs["creative"]; c.w != 12000 {
+		t.Errorf("weight = %v, want 12000", c.w)
 	}
-	if !contains(content, "abcd") {
-		t.Errorf("Content missing nonce")
+
+	// cptFor now prefers the learned value over the prior.
+	if got := mr.cptFor("creative"); math.Abs(got-1.75) > 1e-9 {
+		t.Errorf("cptFor(creative) = %v, want learned 1.75", got)
 	}
 }
 
-func TestBuildFiller(t *testing.T) {
-	corpus := "abc"
-
-	// Test empty target
-	result := buildFiller(corpus, 0)
-	if result != "" {
-		t.Errorf("Expected empty string for target 0, got %q", result)
+func TestCptCalibDensityClamp(t *testing.T) {
+	mr := &MatrixRunner{calibs: map[string]*cptCalib{}}
+	// Malformed density readings are rejected (LLM-SPEED 0.3~20 bounds).
+	mr.observeCpt("", "code", 3000, 3000, 15000, 0) // obs 0.2
+	if mr.calibs["code"] != nil {
+		t.Errorf("obs 0.2 should be rejected")
 	}
-
-	// Test exact length
-	result = buildFiller(corpus, 3)
-	if result != "abc" {
-		t.Errorf("Expected 'abc', got %q", result)
+	mr.observeCpt("", "code", 2500, 2500, 100, 0) // obs 25
+	if mr.calibs["code"] != nil {
+		t.Errorf("obs 25 should be rejected")
 	}
-
-	// Test cyclic consumption
-	result = buildFiller(corpus, 9)
-	if result != "abcabcabc" {
-		t.Errorf("Expected 'abcabcabc', got %q", result)
-	}
-
-	// Test truncation
-	result = buildFiller(corpus, 5)
-	if result != "abcab" {
-		t.Errorf("Expected 'abcab', got %q", result)
-	}
-
-	// Test empty corpus
-	result = buildFiller("", 10)
-	if result != "" {
-		t.Errorf("Expected empty string for empty corpus, got %q", result)
+	mr.observeCpt("", "code", 3900, 3900, 1000, 0) // obs 3.9 adopted
+	if c := mr.calibs["code"]; c == nil || math.Abs(c.val-3.9) > 1e-9 {
+		t.Errorf("valid obs should seed ledger, got %+v", mr.calibs["code"])
 	}
 }
 
-func TestEstimateOutCPT(t *testing.T) {
-	// Test with valid result
-	result := &RequestResult{
-		OutTokens:    100,
-		DecodeWindow: 2000.0, // 2 seconds
+func TestCptCalibSnapshotRestore(t *testing.T) {
+	mr := &MatrixRunner{calibs: map[string]*cptCalib{}}
+	mr.calibs["code"] = &cptCalib{val: 3.9, w: 1000}
+	sv, sw := mr.calibSnapshot("code")
+	mr.observeCpt("", "code", 4000, 4000, 1000, 0) // obs 4.0 blends the ledger
+	if c := mr.calibs["code"]; math.Abs(c.val-3.9) < 1e-9 {
+		t.Errorf("observation should move the ledger, got %+v", mr.calibs["code"])
 	}
-
-	outCPT := estimateOutCPT(result)
-	if outCPT != 50.0 {
-		t.Errorf("Expected 50.0 tokens/sec, got %f", outCPT)
+	mr.calibRestore("code", sv, sw)
+	if c := mr.calibs["code"]; c == nil || math.Abs(c.val-3.9) > 1e-9 || c.w != 1000 {
+		t.Errorf("restore should rewind to snapshot, got %+v", mr.calibs["code"])
 	}
-
-	// Test with zero out tokens
-	result.OutTokens = 0
-	outCPT = estimateOutCPT(result)
-	if outCPT != 0 {
-		t.Errorf("Expected 0 for zero out tokens, got %f", outCPT)
-	}
-
-	// Test with zero decode window
-	result.OutTokens = 100
-	result.DecodeWindow = 0
-	outCPT = estimateOutCPT(result)
-	if outCPT != 0 {
-		t.Errorf("Expected 0 for zero decode window, got %f", outCPT)
+	// A (0,0) snapshot removes the entry so cptFor falls back to the prior.
+	mr.calibRestore("creative", 0, 0)
+	if _, ok := mr.calibs["creative"]; ok {
+		t.Errorf("zero snapshot should remove the entry")
 	}
 }
 
-func TestValidateCalibration(t *testing.T) {
-	// Valid calibration
-	valid := &CalibResult{
-		Density:    4.5,
-		RealTokens: 2048.0,
-		OutCPT:     50.0,
-	}
-	if err := ValidateCalibration(valid); err != nil {
-		t.Errorf("Valid calibration failed validation: %v", err)
+func TestMarginalSizing(t *testing.T) {
+	mr := &MatrixRunner{calibs: map[string]*cptCalib{}}
+
+	// Anchor from the first accepted observation (6000 chars / 4000 tok):
+	// nothing to diff against yet, so no marginal.
+	mr.observeCpt("", "creative", 6000, 6000, 4000, 0)
+	if s := mr.sizing("", "creative", 0); s.marg != 0 {
+		t.Fatalf("first observation has no increment, got marg=%v", s.marg)
 	}
 
-	// Nil result
-	if err := ValidateCalibration(nil); err == nil {
-		t.Errorf("Nil calibration should fail validation")
+	// Increment observation: Δ6000 chars / Δ4200 tok → marginal ≈ 1.4286,
+	// anchor moves to (12000, 8200).
+	mr.observeCpt("", "creative", 12000, 12000, 8200, 0)
+	s := mr.sizing("", "creative", 0)
+	if math.Abs(s.marg-6000.0/4200.0) > 1e-9 {
+		t.Errorf("marginal = %v, want %v", s.marg, 6000.0/4200.0)
+	}
+	if s.anchorChars != 12000 || s.anchorTokens != 8200 {
+		t.Errorf("anchor = (%d,%d), want (12000,8200)", s.anchorChars, s.anchorTokens)
 	}
 
-	// Negative density
-	negDensity := &CalibResult{
-		Density:    -4.5,
-		RealTokens: 2048.0,
-		OutCPT:     50.0,
-	}
-	if err := ValidateCalibration(negDensity); err == nil {
-		t.Errorf("Negative density should fail validation")
-	}
-
-	// Density out of range (too low)
-	lowDensity := &CalibResult{
-		Density:    0.1,
-		RealTokens: 2048.0,
-		OutCPT:     50.0,
-	}
-	if err := ValidateCalibration(lowDensity); err == nil {
-		t.Errorf("Density 0.1 (too low) should fail validation")
+	// Malformed increment (Δ6000 chars / Δ100 tok = 60 c/t) is ignored by the
+	// density clamp, leaving the marginal unlearned.
+	mr2 := &MatrixRunner{calibs: map[string]*cptCalib{}}
+	mr2.observeCpt("", "creative", 6000, 6000, 4000, 0)
+	mr2.observeCpt("", "creative", 12000, 12000, 4100, 0)
+	if s2 := mr2.sizing("", "creative", 0); s2.marg != 0 {
+		t.Errorf("out-of-clamp marginal should be ignored, got %v", s2.marg)
 	}
 
-	// Density out of range (too high)
-	highDensity := &CalibResult{
-		Density:    25.0,
-		RealTokens: 2048.0,
-		OutCPT:     50.0,
-	}
-	if err := ValidateCalibration(highDensity); err == nil {
-		t.Errorf("Density 25.0 (too high) should fail validation")
-	}
-
-	// Negative real tokens
-	negTokens := &CalibResult{
-		Density:    4.5,
-		RealTokens: -2048.0,
-		OutCPT:     50.0,
-	}
-	if err := ValidateCalibration(negTokens); err == nil {
-		t.Errorf("Negative real tokens should fail validation")
-	}
-
-	// Negative out_cpt
-	negOutCPT := &CalibResult{
-		Density:    4.5,
-		RealTokens: 2048.0,
-		OutCPT:     -50.0,
-	}
-	if err := ValidateCalibration(negOutCPT); err == nil {
-		t.Errorf("Negative out_cpt should fail validation")
-	}
-}
-
-func TestCorrectBuildDeviation(t *testing.T) {
-	messages := []map[string]any{
-		{"role": "user", "content": "test prompt"},
-	}
-
-	// No deviation needed (within tolerance)
-	corrected, wasCorrected := CorrectBuildDeviation(messages, 2000, 2048, 4.5)
-	if wasCorrected {
-		t.Errorf("Should not correct when deviation is within tolerance")
-	}
-	if len(corrected) != len(messages) {
-		t.Errorf("Messages should not change when no correction needed")
-	}
-
-	// Deviation exceeds tolerance (10%)
-	// 2048 - 2000 = 48 tokens, 48/2048 = 2.3% (within tolerance)
-	// Let's use a larger deviation: 1800 vs 2048 = 248/2048 = 12.1% (exceeds tolerance)
-	_, wasCorrected = CorrectBuildDeviation(messages, 1800, 2048, 4.5)
-	if !wasCorrected {
-		t.Errorf("Should correct when deviation exceeds 10%%")
-	}
-
-	// Edge case: within tolerance (just under 10%)
-	// 2048 * 0.9 = 1843.2, so 1844 gives deviation = 204/2048 = 9.96% (within tolerance)
-	_, wasCorrected = CorrectBuildDeviation(messages, 1844, 2048, 4.5)
-	if wasCorrected {
-		t.Errorf("Should not correct when deviation is just under 10%%")
-	}
-
-	// Edge case: just over tolerance (10.01%)
-	// 2048 * 0.8999 = 1842.9952, so 1842 gives deviation = 206/2048 = 10.06% (exceeds tolerance)
-	_, wasCorrected = CorrectBuildDeviation(messages, 1842, 2048, 4.5)
-	if !wasCorrected {
-		t.Errorf("Should correct when deviation is just over 10%%")
-	}
-
-	// Zero density (should not correct)
-	_, wasCorrected = CorrectBuildDeviation(messages, 1800, 2048, 0)
-	if wasCorrected {
-		t.Errorf("Should not correct with zero density")
-	}
-}
-
-func TestGetScenarioTemplate(t *testing.T) {
-	// Test known scenarios
-	tests := []struct {
-		scenario string
-		expected string
-	}{
-		{"creative", "Write a detailed story"},
-		{"code", "Implement a function"},
-		{"translate", "Translate the following"},
-		{"agent", "You are an AI assistant"},
-	}
-
-	for _, test := range tests {
-		template := getScenarioTemplate(test.scenario)
-		if !contains(template, test.expected) {
-			t.Errorf("Scenario %s: expected template containing %q, got %q", test.scenario, test.expected, template)
+	// Beyond the anchor: known prefix + increment × marginal, not overall
+	// density. target 12288 → total = 12000 + (12288-8200)×1.42857 = 17840.
+	docs := LoadCorpus("", "creative", 1<<30)
+	count := func(msgs []Message) int {
+		n := 0
+		for _, m := range msgs {
+			n += utf8.RuneCountInString(m.Content)
 		}
+		return n
+	}
+	// baseChars reserves 16 runes of slack for the 5-rune task separator, so
+	// the built prompt lands 11 runes below the token-derived total.
+	mm12, _ := buildMessages("creative", 12288, "n", "free", docs, s, 0, 1)
+	if got, want := count(mm12), 17840-11; got != want {
+		t.Errorf("marginal-path chars = %d, want %d", got, want)
 	}
 
-	// Test unknown scenario (should return fallback)
-	template := getScenarioTemplate("unknown")
-	if !contains(template, "Respond to the following") {
-		t.Errorf("Unknown scenario should return fallback template")
+	// Below the anchor the overall-density path still sizes the filler.
+	val := mr.calibs["creative"].val
+	want := int(float64(4096)*val) - 11
+	mm4, _ := buildMessages("creative", 4096, "n", "free", docs, s, 0, 1)
+	if got := count(mm4); got != want {
+		t.Errorf("fallback-path chars = %d, want %d", got, want)
 	}
 }
-
-// contains function is already defined in one_test.go, so we don't redefine it here
-// The tests will use the existing contains function from one_test.go

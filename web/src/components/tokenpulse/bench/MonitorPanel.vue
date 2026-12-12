@@ -117,6 +117,9 @@
           ▍ PREFILL · 正在处理 {{ formatInt(live.cur.len) }} 输入 tokens…
         </span>
       </div>
+      <div v-if="live.statusMsgs.length" class="stream-statuses">
+        <div v-for="(s, i) in live.statusMsgs" :key="i">▍ {{ s }}</div>
+      </div>
     </div>
 
     <!-- Progress Bar -->

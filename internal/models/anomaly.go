@@ -18,6 +18,10 @@ const (
 	AnomalyOutputAnomaly AnomalyType = "output_anomaly" // Output length abnormal
 	AnomalyFlushAnomaly  AnomalyType = "flush_anomaly"  // Burst delivery (buffer flush)
 	AnomalyStallAnomaly  AnomalyType = "stall_anomaly"  // Long decode stalls
+	AnomalyCtxDeviation  AnomalyType = "ctx_deviation"  // Measured prompt off its tier label
+	AnomalyCtxShort      AnomalyType = "ctx_short"      // Server-reported prompt falls short of the tier
+	AnomalyCtxRetry      AnomalyType = "ctx_retry"      // Historical: auto-corrected re-measurement (no longer emitted)
+	AnomalyCtxOverflow   AnomalyType = "ctx_overflow"   // Hard 400 overflow: mark-only; re-measure converges via ledger history
 )
 
 // AnomalyLabel provides human-readable labels for anomaly types
@@ -30,6 +34,10 @@ var AnomalyLabel = map[AnomalyType]string{
 	AnomalyOutputAnomaly: "输出异常",
 	AnomalyFlushAnomaly:  "突发交付",
 	AnomalyStallAnomaly:  "停滞累积",
+	AnomalyCtxDeviation:  "上下文偏档",
+	AnomalyCtxShort:      "上下文偏短",
+	AnomalyCtxRetry:      "上下文校正重测",
+	AnomalyCtxOverflow:   "上下文溢出",
 }
 
 // AnomalyInfo holds details about a detected anomaly

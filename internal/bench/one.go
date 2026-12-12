@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -45,19 +47,29 @@ var (
 
 // RequestParams holds the parameters for a single benchmark request
 type RequestParams struct {
-	Model        string
-	Messages     []Message
-	MaxTokens    int
-	Temperature  float64
-	Scenario     string
-	Ctx          int
-	Conc         int
-	ReqI         int
-	Rep          int
-	Prime        bool                 // warmup/probe request
-	Quiet        bool                 // suppress tick events
-	OnPreview    func(preview string) // Streaming preview callback (invoked as tokens arrive)
-	OnFirstToken func(ttftMs float64) // Invoked once when the first token (content or reasoning) arrives
+	Model       string
+	Messages    []Message
+	MaxTokens   int
+	Temperature float64
+	Scenario    string
+	Ctx         int
+	Conc        int
+	ReqI        int
+	Rep         int
+	Prime       bool // warmup/probe request
+	Quiet       bool // suppress tick events
+	// ReplyMode "echo" sends the assistant prefill built by buildMessages plus
+	// true-continuation params when the gateway supports them (see
+	// buildPayload); ContFlagsLocked omits those params after the 400 probe.
+	ReplyMode       string
+	ContFlagsLocked bool
+	// Thinking: "auto" (default) omits the param and follows the server
+	// default; enabled/disabled toggle the reasoning stream. ThinkingLocked
+	// omits both after the 400 probe.
+	Thinking       string
+	ThinkingLocked bool
+	OnPreview      func(preview string) // Streaming preview callback (invoked as tokens arrive)
+	OnFirstToken   func(ttftMs float64) // Invoked once when the first token (content or reasoning) arrives
 }
 
 // Message represents a chat message in the OpenAI format
@@ -137,6 +149,26 @@ func (st *streamState) noteGap(gap float64) {
 }
 
 // One executes a single benchmark request and returns timing + usage data
+// transientRetryMax is the number of extra attempts for transport-level flaps
+// (LLM-SPEED TRANSIENT_RETRY_MAX: 2 extra = 3 attempts total, linear backoff).
+const transientRetryMax = 2
+
+// isTransientTransportErr classifies transport-level failures worth retrying:
+// EOFs, connection resets/refusals, deadlines and net op errors. HTTP-level
+// failures never reach here — they surface as responses, not errors.
+func isTransientTransportErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	var opErr *net.OpError
+	return errors.Is(err, io.EOF) ||
+		errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, syscall.ECONNRESET) ||
+		errors.Is(err, syscall.ECONNREFUSED) ||
+		errors.Is(err, context.DeadlineExceeded) ||
+		errors.As(err, &opErr)
+}
+
 func (bc *BenchmarkClient) One(ctx context.Context, params RequestParams) (*RequestResult, error) {
 	result := &RequestResult{
 		ReqI: params.ReqI,
@@ -145,13 +177,36 @@ func (bc *BenchmarkClient) One(ctx context.Context, params RequestParams) (*Requ
 	// Start timing
 	startTime := time.Now()
 	result.StartAbs = float64(startTime.UnixNano()) / 1e9
+	// The attempt ends even when it never streams: a rejected (400) or
+	// transport-failed request still records its end time, so scenario windows
+	// and durations stay honest instead of blank for failure-only tiers.
+	defer func() {
+		if result.LastAbs == 0 {
+			result.LastAbs = result.StartAbs
+		}
+	}()
 
-	// Make the streaming request
-	resp, err := bc.client.R().
-		SetContext(ctx).
-		SetBody(buildPayload(params)).
-		SetDoNotParseResponse(true). // We need raw streaming access
-		Post("/chat/completions")
+	// Make the streaming request, retrying transport-level flaps (LLM-SPEED
+	// TRANSIENT_RETRY_MAX=2 / TRANSIENT_RETRY_BASE_S=1.0 linear backoff): a
+	// connection reset or EOF must not poison a whole measurement point.
+	// A cancelled context is never retried.
+	var resp *resty.Response
+	var err error
+	for attempt := 0; ; attempt++ {
+		resp, err = bc.client.R().
+			SetContext(ctx).
+			SetBody(buildPayload(params)).
+			SetDoNotParseResponse(true). // We need raw streaming access
+			Post("/chat/completions")
+		if err == nil || ctx.Err() != nil || attempt >= transientRetryMax ||
+			!isTransientTransportErr(err) {
+			break
+		}
+		select {
+		case <-time.After(time.Duration(attempt+1) * time.Second):
+		case <-ctx.Done():
+		}
+	}
 	if err != nil {
 		result.Err = fmt.Sprintf("request failed: %v", err)
 		return result, fmt.Errorf("request failed: %w", err)
@@ -211,8 +266,29 @@ func buildPayload(params RequestParams) map[string]any {
 		"max_tokens": params.MaxTokens,
 	}
 
-	if params.Temperature > 0 {
+	// Temperature is sent verbatim when >= 0: 0 is a valid explicit value
+	// (deterministic sampling); only a negative value omits the field so the
+	// gateway default applies.
+	if params.Temperature >= 0 {
 		payload["temperature"] = params.Temperature
+	}
+
+	// True-continuation semantics for echo mode: the chat template must not
+	// close the assistant turn, otherwise the model treats the prefill as a
+	// finished answer. Gateways without support (Qwen4 native encoding 400s on
+	// continue_final_message) are locked off by probeContinuationFlags before
+	// the matrix starts, falling back to the closed-turn prefill form.
+	if params.ReplyMode == "echo" && !params.ContFlagsLocked {
+		payload["add_generation_prompt"] = false
+		payload["continue_final_message"] = true
+	}
+
+	// Thinking control mirrors LLM-SPEED's vocabulary: "auto" (the default)
+	// sends nothing and follows the server default; enabled/disabled ask the
+	// chat template to toggle the reasoning stream via vLLM's
+	// chat_template_kwargs.enable_thinking. Locked-off gateways skip both.
+	if (params.Thinking == "enabled" || params.Thinking == "disabled") && !params.ThinkingLocked {
+		payload["chat_template_kwargs"] = map[string]any{"enable_thinking": params.Thinking == "enabled"}
 	}
 
 	return payload
@@ -283,6 +359,22 @@ func finalizeResult(st *streamState, startTime time.Time, result *RequestResult)
 			if ct, ok := st.usage["completion_tokens"].(float64); ok {
 				outTokens = int(ct)
 				result.UsageReal = true
+			}
+			// Cache-hit accounting (LLM-SPEED _cache_hit_from_usage): vLLM's
+			// prompt_cache_hit_tokens, the OpenAI/LiteLLM nested
+			// prompt_tokens_details.cached_tokens, and Anthropic's
+			// cache_read_input_tokens, in that order of preference.
+			if ch, ok := st.usage["prompt_cache_hit_tokens"].(float64); ok {
+				result.CacheHit = int(ch)
+				result.CacheReported = true
+			} else if details, ok := st.usage["prompt_tokens_details"].(map[string]any); ok {
+				if ch, ok := details["cached_tokens"].(float64); ok {
+					result.CacheHit = int(ch)
+					result.CacheReported = true
+				}
+			} else if ch, ok := st.usage["cache_read_input_tokens"].(float64); ok {
+				result.CacheHit = int(ch)
+				result.CacheReported = true
 			}
 		}
 

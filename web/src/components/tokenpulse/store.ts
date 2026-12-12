@@ -23,6 +23,10 @@ export interface Selection {
   lengths: number[]
   repeats: number
   maxTokens: number
+  /** 'free' = 自由生成; 'echo' = 模版续写 (assistant prefill). */
+  replyMode: string
+  /** 'auto' (default, same as LLM-SPEED) = follow server default. */
+  thinking: string
 }
 
 export interface RunGroup {
@@ -83,6 +87,10 @@ export interface Run {
     maxTokens: number
   }
   rows: any[]
+  /** Scenario wall-clock windows, derived read-side by the backend
+   *  (min start_abs → max last_abs over each scenario's request rows).
+   *  Absent on runs hydrated before this field existed. */
+  scenarioSpans?: { scenario: string; start_abs: number; end_abs: number; span_s: number }[]
 }
 
 export interface LiveRun {
@@ -116,6 +124,8 @@ export const useTokenPulseStore = defineStore('tokenpulse', () => {
     lengths: [4096],
     repeats: 1,
     maxTokens: 1024,
+    replyMode: 'echo',
+    thinking: 'auto',
   })
 
   // Load selection from localStorage on store initialization

@@ -93,9 +93,24 @@
             <span class="mono">{{ scenarioShort(row.scenario) }}</span>
           </template>
         </el-table-column>
-        <el-table-column prop="len" label="上下文" width="75">
+        <el-table-column prop="len" label="上下文" width="95">
           <template #default="{ row }">
-            <span class="mono">{{ formatLength(row.len) }}</span>
+            <span class="ctx-cell">
+              <span class="mono" :title="calibTip(row)" :style="row.calibCpt ? 'cursor: help' : ''">
+                {{ formatLength(row.len) }}
+              </span>
+              <!-- 偏档徽标挂在上下文列：它描述的是本行的档位标签，与长度同列
+                   才读得通；状态列只留解码/输出类守卫。 -->
+              <el-tooltip v-if="ctxDevAnomaly(row)" placement="top" :show-after="120">
+                <template #content>
+                  <div style="max-width: 260px; line-height: 1.5">
+                    <b>{{ ctxDevAnomaly(row)?.label }}</b>
+                    <div>{{ ctxDevAnomaly(row)?.message }}</div>
+                  </div>
+                </template>
+                <el-tag size="small" type="warning" effect="dark" class="ctx-dev-tag">偏档</el-tag>
+              </el-tooltip>
+            </span>
           </template>
         </el-table-column>
         <el-table-column prop="rep" label="轮次" width="80" />
@@ -135,6 +150,27 @@
                 :title="preCaliberTip(row)"
                 >{{ formatTps(row.pfillNetTps || row.pfillTps) }}</span
               >
+            </template>
+          </el-table-column>
+          <el-table-column min-width="90" align="center">
+            <template #header>
+              <el-tooltip
+                placement="top"
+                content="未缓存 prefill：扣除网关上报的缓存命中后的净口径 prefill 速率；网关未上报缓存信息时显示 —"
+              >
+                <span class="th-head"
+                  ><span class="th-dot" style="background: var(--cyan)"></span>未缓存(tok/s)</span
+                >
+              </el-tooltip>
+            </template>
+            <template #default="{ row }">
+              <span
+                v-if="row.pfillUncachedTps"
+                style="color: var(--cyan); cursor: help"
+                :title="`网关上报缓存命中 ${row.cacheHit || 0} tok`"
+                >{{ formatTps(row.pfillUncachedTps) }}</span
+              >
+              <span v-else class="faint">—</span>
             </template>
           </el-table-column>
         </el-table-column>
@@ -209,13 +245,28 @@
             <span style="color: var(--cyan)">{{ formatInt(row.out) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="状态" width="70">
+        <el-table-column label="状态" width="96">
           <template #default="{ row }">
             <div class="st-cell">
               <span class="st-dot" :class="row.ok ? 'st-ok' : 'st-err'"></span>
-              <AnomalyTags :anomalies="row.anomalies" />
+              <AnomalyTags :anomalies="statusAnomalies(row)" />
               <el-tooltip v-if="row.ok && row.stallMs > 0" placement="top" :content="stallTip(row)">
                 <span class="stall-badge">⚠停滞 {{ formatDuration(row.stallMs) }}</span>
+              </el-tooltip>
+              <!-- 重测入口：run 内只标记不自动重测；带上下文标记的成功行
+                   在此给 ↻（失败行在下方失败表给）。 -->
+              <el-tooltip
+                v-if="recheckEnabled && row.ok && ctxMarked(row)"
+                placement="top"
+                content="重测此档（新建单档 run；run 结束后台账已含本轮观测，重测即按完整上下文收敛）"
+              >
+                <el-button
+                  size="small"
+                  class="recheck-btn"
+                  @click.stop="$emit('recheck-tier', { run_id: props.run.id, scenario: row.scenario, ctx: row.len })"
+                >
+                  <el-icon><RefreshRight /></el-icon>
+                </el-button>
               </el-tooltip>
             </div>
           </template>
@@ -250,11 +301,26 @@
         </el-table-column>
         <el-table-column prop="len" label="上下文" width="75">
           <template #default="{ row }">
-            <span class="mono">{{ formatLength(row.len) }}</span>
+            <span class="mono" :title="calibTip(row)" :style="row.calibCpt ? 'cursor: help' : ''">
+              {{ formatLength(row.len) }}
+            </span>
           </template>
         </el-table-column>
         <el-table-column prop="rep" label="轮次" width="80" />
         <el-table-column prop="err" label="错误信息" />
+        <el-table-column v-if="recheckEnabled" label="" width="52" align="center">
+          <template #default="{ row }">
+            <el-tooltip content="重测此档（新建单档 run；run 结束后台账已含本轮观测，重测即按完整上下文收敛）" placement="top">
+              <el-button
+                size="small"
+                class="recheck-btn"
+                @click.stop="$emit('recheck-tier', { run_id: props.run.id, scenario: row.scenario, ctx: row.len })"
+              >
+                <el-icon><RefreshRight /></el-icon>
+              </el-button>
+            </el-tooltip>
+          </template>
+        </el-table-column>
       </el-table>
     </div>
   </el-card>
@@ -265,7 +331,7 @@
 // panels, and the detail / error tables. Owns the scenarioFilter state; the
 // length tab lives in the shared UI state (props.ui.lengthTab).
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
-import { TrendCharts, Warning } from '@element-plus/icons-vue'
+import { TrendCharts, Warning, RefreshRight } from '@element-plus/icons-vue'
 import {
   formatDuration,
   formatInt,
@@ -273,11 +339,12 @@ import {
   formatTps,
   scenarioShort,
 } from '../format'
-import { decNetTip, preCaliberTip, stallTip } from '../caliberTips'
+import { calibTip, decNetTip, preCaliberTip, stallTip } from '../caliberTips'
 import { runAvg, type RunAvg } from '../avg'
 import AnomalyTags from '../common/AnomalyTags.vue'
 import type { Run } from '../store'
 import type { BenchRow as Row } from '../api'
+import { ctxDevAnomaly, ctxMarked, statusAnomalies } from '../api'
 import { buildTtftOption, buildDecodeOption, type LenAvg } from './chartOptions'
 
 const props = defineProps<{
@@ -287,7 +354,14 @@ const props = defineProps<{
 
 defineEmits<{
   'row-click': [Row]
+  'recheck-tier': [payload: { run_id: string; scenario: string; ctx: number }]
 }>()
+
+// Re-measure entries open only once the run is over (README 宗旨 #3):
+// mid-run rows are half-known and the ledger is still learning.
+const recheckEnabled = computed(() =>
+  !['pending', 'running'].includes(String(props.run.status)),
+)
 
 const decodeChart = ref<HTMLElement>()
 const ttftChart = ref<HTMLElement>()

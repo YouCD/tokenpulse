@@ -10,6 +10,21 @@
         <el-tag :type="live.active ? 'success' : 'info'" size="small">
           {{ live.active ? '进行中' : '上次结果' }}
         </el-tag>
+        <!-- 失败档位的 run 级入口：记录面板显示的那组 run 若有失败档，
+             头部直接给一个重测按钮（新建 run 只跑失败档）。 -->
+        <el-tooltip
+          v-if="failedCount && recheckEnabled"
+          content="重测失败档位（新建 run 只跑失败档）"
+          placement="top"
+        >
+          <el-button
+            size="small"
+            class="recheck-failed-btn"
+            @click="$emit('recheck-failed', recordsRun?.id)"
+          >
+            重测失败档（{{ failedCount }}）
+          </el-button>
+        </el-tooltip>
         <el-tooltip :content="recordsRun?.name || '测试运行'" placement="top">
           <span
             class="dim"
@@ -39,8 +54,16 @@
          写作/开发 rows and mixed their averages in the footer. Each
          scenario now gets its own titled table. -->
     <div v-for="table in recordTables" :key="table.scenario || 'single'" class="record-table-group">
-      <div v-if="table.label" class="record-table-label mono">
-        {{ table.label }}
+      <!-- Scenario header: name on the left, measured wall-clock window on the
+           right (start clock → end clock · total duration), derived from the
+           rows' own request timestamps — same aggregation as the run detail's
+           scenario_spans, so live and persisted views agree. -->
+      <div v-if="table.label || spanFor(table)" class="record-table-label mono">
+        <span>{{ table.label || scenarioShort(spanFor(table)!.scenario) }}</span>
+        <span v-if="spanFor(table)" class="scen-span">
+          {{ formatClock(spanFor(table)!.start) }} · 耗时
+          {{ formatDuration((spanFor(table)!.end - spanFor(table)!.start) * 1000) }}
+        </span>
       </div>
       <el-table
         :data="table.rows"
@@ -51,9 +74,24 @@
         class="live-table"
         @row-click="handleRowClick"
       >
-        <el-table-column prop="len" label="上下文" min-width="50" align="center">
+        <el-table-column prop="len" label="上下文" min-width="78" align="center">
           <template #default="{ row }">
-            <span class="mono">{{ formatLength(row.len) }}</span>
+            <span class="ctx-cell">
+              <span class="mono" :title="calibTip(row)" :style="row.calibCpt ? 'cursor: help' : ''">
+                {{ formatLength(row.len) }}
+              </span>
+              <!-- 偏档徽标挂在上下文列（与结果页同口径）：档位标签的偏差与长度
+                   同列才读得通。 -->
+              <el-tooltip v-if="ctxDevAnomaly(row)" placement="top" :show-after="120">
+                <template #content>
+                  <div style="max-width: 260px; line-height: 1.5">
+                    <b>{{ ctxDevAnomaly(row)?.label }}</b>
+                    <div>{{ ctxDevAnomaly(row)?.message }}</div>
+                  </div>
+                </template>
+                <el-tag size="small" type="warning" effect="dark" class="ctx-dev-tag">偏档</el-tag>
+              </el-tooltip>
+            </span>
           </template>
         </el-table-column>
         <el-table-column prop="rep" label="轮次" min-width="40" align="center" />
@@ -90,6 +128,27 @@
                 style="color: var(--magenta); cursor: help"
                 :title="preCaliberTip(row)"
                 >{{ formatTps(row.pfillNetTps || row.pfillTps) }}</span
+              >
+              <span v-else class="faint">—</span>
+            </template>
+          </el-table-column>
+          <el-table-column min-width="90" align="center">
+            <template #header>
+              <el-tooltip
+                placement="top"
+                content="未缓存 prefill：扣除网关上报的缓存命中后的净口径 prefill 速率；网关未上报缓存信息时显示 —"
+              >
+                <span class="th-head"
+                  ><span class="th-dot" style="background: var(--cyan)"></span>未缓存(tok/s)</span
+                >
+              </el-tooltip>
+            </template>
+            <template #default="{ row }">
+              <span
+                v-if="row.pfillUncachedTps"
+                style="color: var(--cyan); cursor: help"
+                :title="`网关上报缓存命中 ${row.cacheHit || 0} tok`"
+                >{{ formatTps(row.pfillUncachedTps) }}</span
               >
               <span v-else class="faint">—</span>
             </template>
@@ -177,7 +236,22 @@
           <template #default="{ row }">
             <div class="st-cell">
               <span class="st-dot" :class="row.ok ? 'st-ok' : 'st-err'"></span>
-              <AnomalyTags :anomalies="row.anomalies" />
+              <AnomalyTags :anomalies="statusAnomalies(row)" />
+              <!-- 重测入口并入状态列：失败行与带上下文标记的行都给 ↻，
+                   不再单开一列空列（无失败/标记行时那列是死空间）。 -->
+              <el-tooltip
+                v-if="recheckEnabled && (!row.ok || ctxMarked(row))"
+                placement="top"
+                content="重测此档（新建单档 run；run 结束后台账已含本轮观测，重测即按完整上下文收敛）"
+              >
+                <el-button
+                  size="small"
+                  class="recheck-btn"
+                  @click.stop="$emit('recheck-tier', { run_id: recordsRun?.id, scenario: row.scenario, ctx: row.len })"
+                >
+                  <el-icon><RefreshRight /></el-icon>
+                </el-button>
+              </el-tooltip>
               <!-- 停滞留痕（两档门限，LLM-SPEED 同款）：≥0.5s 的块间空窗只标注
                    不改读数；>1s 的部分才在净口径中封顶扣除 -->
               <el-tooltip
@@ -205,18 +279,39 @@
 // into one table per scenario so each 平均值 footer covers exactly one
 // scenario. Pure view.
 import { computed } from 'vue'
-import { List } from '@element-plus/icons-vue'
-import { formatDuration, formatInt, formatLength, formatTps, scenarioShort } from '../format'
-import { decNetTip, preCaliberTip, stallTip } from '../caliberTips'
+import { List, RefreshRight } from '@element-plus/icons-vue'
+import { formatClock, formatDuration, formatInt, formatLength, formatTps, scenarioShort } from '../format'
+import { calibTip, decNetTip, preCaliberTip, stallTip } from '../caliberTips'
 import AnomalyTags from '../common/AnomalyTags.vue'
 import type { Run } from '../store'
 import type { BenchRow as Row } from '../api'
+import { ctxDevAnomaly, ctxMarked, statusAnomalies } from '../api'
 import type { LiveState } from '../composables/useLiveRun'
 
 const props = defineProps<{
   live: LiveState
   runs: Run[]
 }>()
+
+defineEmits<{
+  'recheck-tier': [payload: { run_id: string; scenario: string; ctx: number }]
+  'recheck-failed': [string]
+}>()
+
+// Failed tiers of the run this panel shows: drives the header re-measure button.
+const failedCount = computed(
+  () => ((recordsRun.value?.rows || []) as { ok: boolean }[]).filter((r) => !r.ok).length,
+)
+
+// Re-measure entries open only once the run is over: mid-run rows are
+// half-known (the ledger is still learning), and the user's decision point is
+// the end of the run (README 宗旨 #3).
+const recheckEnabled = computed(
+  () =>
+    !!recordsRun.value &&
+    !props.live.active &&
+    !['pending', 'running'].includes(String(recordsRun.value.status)),
+)
 
 // The 测试记录 panel is labelled 上次结果, so it must show the most recent
 // persisted run — but it used to read only `live.run`, which is the in-browser
@@ -270,6 +365,27 @@ const recordTables = computed(() => {
     }))
     .filter((t) => t.rows.length)
 })
+
+/** Wall-clock window of one scenario table: earliest request start and latest
+ *  finish across its rows (Unix seconds). Null until the first point lands.
+ *  Single-scenario runs carry scenario='' on the table, so fall back to the
+ *  rows' own scenario label. Pure view over rows that already carry the
+ *  backend's per-request timestamps. */
+function spanFor(table: { scenario: string; rows: Row[] }): { scenario: string; start: number; end: number } | null {
+  const scen = table.scenario || table.rows[0]?.scenario || ''
+  if (!scen) return null
+  let start = 0
+  let end = 0
+  for (const r of table.rows) {
+    if (r.startAbs > 0 && (start === 0 || r.startAbs < start)) start = r.startAbs
+    // End of attempt: completion when it streamed, else first token, else the
+    // start — a failure-only tier (e.g. a hard 400) still gets an honest window.
+    const rowEnd = r.lastAbs > 0 ? r.lastAbs : r.firstAbs > 0 ? r.firstAbs : r.startAbs
+    if (rowEnd > end) end = rowEnd
+  }
+  if (!start || !end) return null
+  return { scenario: scen, start, end }
+}
 
 // Summary footer row (平均值): per-column averages over successful rows.
 // Column order must mirror the leaf columns: 上下文 / 轮次 / TTFT /

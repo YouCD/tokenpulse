@@ -148,6 +148,16 @@
                 </el-tooltip>
               </el-col>
               <el-col :span="4" class="rc-del-col">
+                <el-tooltip content="按实测偏差校正重测（新建 run）" placement="top">
+                  <el-button
+                    class="rc-recheck"
+                    size="small"
+                    text
+                    @click.stop="$emit('recheck-run', run.id)"
+                  >
+                    <el-icon><RefreshRight /></el-icon>
+                  </el-button>
+                </el-tooltip>
                 <el-tooltip content="导出这组数据为 CSV" placement="top">
                   <el-button
                     class="rc-exp"
@@ -281,6 +291,7 @@ import {
   Switch,
   Delete,
   Download,
+  RefreshRight,
   Notebook,
   Folder,
   FolderAdd,
@@ -303,6 +314,7 @@ const emit = defineEmits<{
   'toggle-compare': [string]
   'export-run': [string]
   'delete-run': [string]
+  'recheck-run': [string]
   'bulk-delete': [string[]]
   'update-ui': [{ bulk: string[] }]
 }>()

@@ -26,6 +26,20 @@ export function decNetTip(row: BenchRow): string {
   return `${base}；空窗未超过 1s 校正门限，净/均口径一致`
 }
 
+/** 上下文格悬浮：本行构造系数与来源（探针/运行账本/场景先验）。 */
+export function calibTip(row: BenchRow): string {
+  const parts: string[] = []
+  if (row.calibCpt) {
+    const src =
+      row.calibSrc === 'probe' ? '探针实测' : row.calibSrc === 'run' ? '运行账本实测' : '场景先验'
+    parts.push(`构造系数 ${row.calibCpt.toFixed(2)} 字符/token（${src}）`)
+  }
+  if (row.ctxScale) {
+    parts.push(`校正重测 ×${row.ctxScale.toFixed(3)}（源 run 偏差修正）`)
+  }
+  return parts.join('；')
+}
+
 /** 停滞徽标悬浮：两档门限科普 + 本行实测。 */
 export function stallTip(row: BenchRow): string {
   return (

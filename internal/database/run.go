@@ -31,7 +31,12 @@ type BenchmarkRun struct {
 	Temperature   float64 `gorm:"default:0.7"`
 	CacheMode     string  `gorm:"size:20;default:'off'"`
 	ReplyMode     string  `gorm:"size:20;default:'free'"`
+	CorpusDir     string  `gorm:"size:500"`
+	Thinking      string  `gorm:"size:20;default:'auto'"`
 	TimeoutS      int     `gorm:"default:30"`
+	// CtxScale persists the corrected re-measurement filler scales (JSON map
+	// "scenario:tier" → multiplier) of the run that started it; "" = none.
+	CtxScale string `gorm:"type:text"`
 
 	// Results summary
 	TotalPoints     int  `gorm:"default:0"`
@@ -177,6 +182,8 @@ func (r BenchmarkRun) ConvertToModelsConfig() models.Config {
 		Temperature:   r.Temperature,
 		CacheMode:     r.CacheMode,
 		ReplyMode:     r.ReplyMode,
+		CorpusDir:     r.CorpusDir,
+		Thinking:      r.Thinking,
 		GatewayURL:    r.BaseURL,
 		TimeoutS:      r.TimeoutS,
 	}

@@ -3,12 +3,43 @@ package bench
 import (
 	"context"
 	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"tokenpulse/internal/models"
 )
+
+// overflowReportedPattern matches the gateway's own count of our prompt in a
+// context-overflow rejection ("your prompt contains 169899 input tokens"):
+// the 400 body is a free measurement of what the construction actually
+// produced, which the rescale retry turns into a converged tier.
+var overflowReportedPattern = regexp.MustCompile(`your prompt contains (\d+) input tokens`)
+
+// parseOverflowReport extracts (cap, reported tokens) from the first request
+// error that is a context-overflow rejection; ok is false when no request
+// failed that way. Cap comes from the shared maxCtxPattern in ctxplan.go.
+func parseOverflowReport(results []*RequestResult) (capTok, reported int, ok bool) {
+	for _, r := range results {
+		if r == nil || r.Err == "" {
+			continue
+		}
+		capM := maxCtxPattern.FindStringSubmatch(r.Err)
+		repM := overflowReportedPattern.FindStringSubmatch(r.Err)
+		if capM == nil || repM == nil {
+			continue
+		}
+		c, _ := strconv.Atoi(capM[1])
+		n, _ := strconv.Atoi(repM[1])
+		if c > 0 && n > 0 {
+			return c, n, true
+		}
+	}
+	return 0, 0, false
+}
 
 // pointLabel renders a point's coordinates the way every log line names one:
 // model/scenario/ctx/conc/rep. Context tiers are powers of two, so the /1024
@@ -73,19 +104,21 @@ func netElapsed(elapsed, rtt float64) float64 {
 // results. A pure product of (requests, conc, rtt baseline): pulled out of
 // runPoint so the caliber math is unit-testable without a live gateway.
 type pointAgg struct {
-	AllOK          bool
-	PromptTokens   int
-	TTFTS          float64 // max TTFT across requests (ms)
-	PrefillTokS    float64 // gross: PromptTokens / TTFTS
-	PrefillNetTokS float64 // net: PromptTokens / netElapsed(TTFTS, rtt)
-	DecodeTokS     float64 // Σout_tokens / Σdecode_window
-	DecodeTokSAdj  float64 // mean of per-request gap-corrected rates
-	DecodeTimeMs   float64 // Σ per-request decode windows
-	TotalS         float64 // batch wall-clock span (ms)
-	StallMs        float64 // conc=1 only: mirrored stall diagnostics
-	StallCount     int
-	MaxGapMs       float64
-	RttMs          float64 // baseline behind the net figures
+	AllOK               bool
+	PromptTokens        int
+	TTFTS               float64 // max TTFT across requests (ms)
+	PrefillTokS         float64 // gross: PromptTokens / TTFTS
+	PrefillNetTokS      float64 // net: PromptTokens / netElapsed(TTFTS, rtt)
+	DecodeTokS          float64 // Σout_tokens / Σdecode_window
+	DecodeTokSAdj       float64 // mean of per-request gap-corrected rates
+	DecodeTimeMs        float64 // Σ per-request decode windows
+	TotalS              float64 // batch wall-clock span (ms)
+	StallMs             float64 // conc=1 only: mirrored stall diagnostics
+	StallCount          int
+	MaxGapMs            float64
+	RttMs               float64 // baseline behind the net figures
+	CacheHit            int     // mean reported cached prompt tokens (0 = none reported)
+	PrefillUncachedTokS float64 // prefill rate over the uncached remainder
 }
 
 // aggregateMetrics folds a point's request results into its point-level
@@ -107,6 +140,8 @@ func aggregateMetrics(reqs []*RequestResult, conc int, rttS float64) pointAgg {
 	var minStart, maxLast float64
 	var adjSum float64
 	var adjN int
+	var cacheHits float64
+	var cacheN int
 
 	for _, r := range reqs {
 		if r == nil || r.Err != "" {
@@ -135,6 +170,10 @@ func aggregateMetrics(reqs []*RequestResult, conc int, rttS float64) pointAgg {
 			adjSum += r.DecodeSpeedAdj
 			adjN++
 		}
+		if r.CacheReported {
+			cacheHits += float64(r.CacheHit)
+			cacheN++
+		}
 	}
 
 	agg.DecodeTimeMs = totalDecodeWindow
@@ -155,6 +194,15 @@ func aggregateMetrics(reqs []*RequestResult, conc int, rttS float64) pointAgg {
 			// directly comparable — the only difference is the deduction.
 			if rttS > 0 {
 				agg.PrefillNetTokS = float64(agg.PromptTokens) / netElapsed(agg.TTFTS/1000, rttS)
+			}
+		}
+		// Cache-hit accounting: mean cached tokens over the reporting requests,
+		// and the prefill rate over the uncached remainder on the net caliber.
+		if cacheN > 0 {
+			agg.CacheHit = int(cacheHits / float64(cacheN))
+			if rttS > 0 && agg.PromptTokens > agg.CacheHit {
+				agg.PrefillUncachedTokS = float64(agg.PromptTokens-agg.CacheHit) /
+					netElapsed(agg.TTFTS/1000, rttS)
 			}
 		}
 	}
@@ -183,51 +231,117 @@ func aggregateMetrics(reqs []*RequestResult, conc int, rttS float64) pointAgg {
 // runPoint executes a single benchmark point (model/scenario/ctx/conc/rep).
 // Logging of start and result lives in iterateMatrix, which owns the progress
 // counter this needs.
+// runPoint executes a single benchmark point (model/scenario/ctx/conc/rep).
+// Logging of start and result lives in iterateMatrix, which owns the progress
+// counter this needs.
+//
+// No in-run auto-remedy: a context problem (tier deviation past ±15%, hard-400
+// overflow) is MARKED on the point and left alone. When the whole run has
+// finished, the density ledger already holds every observation this run
+// produced — including the token count the server itself reported for an
+// overflowed build — so a user-initiated re-measure (the ↻ / 重测 entries)
+// is sized against complete context and converges. Auto-correcting inside the
+// run would spend a measurement on a half-known ledger and bury the problem
+// behind a tag (README 设计宗旨 #3: the recheck button is the manual path).
 func (mr *MatrixRunner) runPoint(ctx context.Context, model, scenario string, ctxTier, conc, rep int) *models.Point {
-	// Build messages for all concurrent requests
+	return mr.runPointOnce(ctx, model, scenario, ctxTier, conc, rep, 1)
+}
+
+// runPointOnce executes one point with the given extra filler scale; the
+// wrapper above owns the auto-correction retry, so this path runs once per
+// call.
+func (mr *MatrixRunner) runPointOnce(ctx context.Context, model, scenario string, ctxTier, conc, rep int, autoScale float64) *models.Point {
+	// Build messages for all concurrent requests. The chars-per-token prior is
+	// frozen for the whole point so repeats construct byte-identical prompts
+	// (learning between points must not make "repeats" mean different lengths).
+	cpt, cptSrc := mr.cptAndSrc(scenario)
+	// Corrected re-measurement (user-initiated): a tier that previously landed
+	// off its label carries a filler scale so this run lands on it.
+	scale := 1.0
+	if v, ok := mr.cfg.CtxScale[fmt.Sprintf("%s:%d", scenario, ctxTier)]; ok && v > 0 && v != 1 {
+		scale = v
+		mr.emitStatus(fmt.Sprintf("校正重测 %s/%d：填充字符 ×%.3f（源 run 实测偏差修正）", scenario, ctxTier, v))
+	}
+	if autoScale > 0 && autoScale != 1 {
+		scale *= autoScale
+	}
+	// Absolute-char override (user-initiated correction from the tier's own
+	// build history): the predicted char count wins over ledger sizing.
+	if v, ok := mr.cfg.CtxChars[fmt.Sprintf("%s:%d", scenario, ctxTier)]; ok && v > 0 {
+		if _, ncBase := buildMessages(scenario, ctxTier, "correction-probe", mr.cfg.ReplyMode, mr.corpus[scenario], mr.sizing(model, scenario, ctxTier), mr.cfg.MaxTokens, 1.0); ncBase > 0 {
+			scale *= float64(v) / float64(ncBase)
+			mr.emitStatus(fmt.Sprintf("校正重测 %s/%d：按该档自身构建史定填充字符 %d", scenario, ctxTier, v))
+		}
+	}
 	msgsList := make([][]Message, conc)
+	var needChars int
 	for i := range conc {
 		// Generate unique nonce per request for cache busting
 		nonce := fmt.Sprintf("%d-%d-%d", time.Now().UnixNano(), i, rep)
-		msgs := buildMessages(scenario, ctxTier, nonce, mr.cfg.ReplyMode)
+		msgs, nc := buildMessages(scenario, ctxTier, nonce, mr.cfg.ReplyMode, mr.corpus[scenario], mr.sizing(model, scenario, ctxTier), mr.cfg.MaxTokens, scale)
+		needChars = nc
 		msgsList[i] = msgs
 	}
 
-	// Execute all concurrent requests in parallel
-	var wg sync.WaitGroup
-	results := make([]*RequestResult, conc)
-
+	// Execute all concurrent requests in parallel. One shot per call: there is
+	// no in-run retry (README 设计宗旨 #3), so the closure exists purely to keep
+	// the concurrency block beside its params.
 	startTime := time.Now()
+	execRequests := func(msgs [][]Message, st time.Time) []*RequestResult {
+		results := make([]*RequestResult, conc)
+		var wg sync.WaitGroup
+		for i := range conc {
+			wg.Add(1)
+			go func(idx int) {
+				defer wg.Done()
+				params := RequestParams{
+					Model:           model,
+					Messages:        msgsList[idx],
+					MaxTokens:       mr.cfg.MaxTokens,
+					Temperature:     mr.cfg.Temperature,
+					ReplyMode:       mr.cfg.ReplyMode,
+					ContFlagsLocked: mr.contFlagsLocked,
+					Thinking:        mr.cfg.Thinking,
+					ThinkingLocked:  mr.thinkingLocked,
+					Scenario:        scenario,
+					Ctx:             ctxTier,
+					Conc:            conc,
+					ReqI:            idx,
+					Rep:             rep,
+					OnPreview: func(preview string) {
+						mr.emitEvent(map[string]any{
+							"type":     "preview",
+							"model":    model,
+							"scenario": scenario,
+							"ctx":      ctxTier,
+							"conc":     conc,
+							"req":      idx,
+							"preview":  preview,
+						})
+					},
+					// Emit a tick the moment the first token arrives so the live TTFT
+					// tile updates immediately, instead of waiting for the whole
+					// request to finish (the completion tick below).
+					OnFirstToken: func(ttftMs float64) {
+						mr.emitTick(TickEvent{
+							Type:     EventTick,
+							Model:    model,
+							Scenario: scenario,
+							Ctx:      ctxTier,
+							Conc:     conc,
+							Req:      idx,
+							Phase:    "first_token",
+							TTFT:     ttftMs,
+							Elapsed:  time.Since(st).Seconds() * 1000,
+						})
+					},
+				}
+				result, err := mr.client.One(ctx, params)
+				results[idx] = result
+				_ = err // the failure detail travels in result.Err, which drives AllOK
 
-	for i := range conc {
-		wg.Add(1)
-		go func(idx int) {
-			defer wg.Done()
-			params := RequestParams{
-				Model:       model,
-				Messages:    msgsList[idx],
-				MaxTokens:   mr.cfg.MaxTokens,
-				Temperature: mr.cfg.Temperature,
-				Scenario:    scenario,
-				Ctx:         ctxTier,
-				Conc:        conc,
-				ReqI:        idx,
-				Rep:         rep,
-				OnPreview: func(preview string) {
-					mr.emitEvent(map[string]any{
-						"type":     "preview",
-						"model":    model,
-						"scenario": scenario,
-						"ctx":      ctxTier,
-						"conc":     conc,
-						"req":      idx,
-						"preview":  preview,
-					})
-				},
-				// Emit a tick the moment the first token arrives so the live TTFT
-				// tile updates immediately, instead of waiting for the whole
-				// request to finish (the completion tick below).
-				OnFirstToken: func(ttftMs float64) {
+				// Emit tick events for real-time monitoring
+				if result != nil && result.TTFT > 0 {
 					mr.emitTick(TickEvent{
 						Type:     EventTick,
 						Model:    model,
@@ -235,40 +349,46 @@ func (mr *MatrixRunner) runPoint(ctx context.Context, model, scenario string, ct
 						Ctx:      ctxTier,
 						Conc:     conc,
 						Req:      idx,
-						Phase:    "first_token",
-						TTFT:     ttftMs,
-						Elapsed:  time.Since(startTime).Seconds() * 1000,
+						Phase:    "decode",
+						Tokens:   result.OutTokens,
+						Speed:    result.DecodeSpeed,
+						TTFT:     result.TTFT,
+						Elapsed:  time.Since(st).Seconds() * 1000, // milliseconds
 					})
-				},
-			}
-			result, err := mr.client.One(ctx, params)
-			results[idx] = result
-			_ = err // the failure detail travels in result.Err, which drives AllOK
-
-			// Emit tick events for real-time monitoring
-			if result != nil && result.TTFT > 0 {
-				mr.emitTick(TickEvent{
-					Type:     EventTick,
-					Model:    model,
-					Scenario: scenario,
-					Ctx:      ctxTier,
-					Conc:     conc,
-					Req:      idx,
-					Phase:    "decode",
-					Tokens:   result.OutTokens,
-					Speed:    result.DecodeSpeed,
-					TTFT:     result.TTFT,
-					Elapsed:  time.Since(startTime).Seconds() * 1000, // milliseconds
-				})
-			}
-		}(i)
+				}
+			}(i)
+		}
+		wg.Wait()
+		return results
 	}
+	reqResults := execRequests(msgsList, startTime)
 
-	wg.Wait()
+	// Hard-overflow mark, no auto retry: a context-overflow 400 means the
+	// construction overshot the cap. The 400 body carries the server's own count
+	// of our prompt, so the rejection is still a measurement: feed it into the
+	// density ledger (chars built vs tokens reported) so the next sizing of this
+	// tier is right, tag the point ctx_overflow, and leave the re-measure to the
+	// user once the run has ended (README 设计宗旨 #3). The old one-shot rescale
+	// retry spent a measurement on a half-known ledger and hid the problem.
+	var overflowAnom *AnomalyInfo
+	if capTok, reported, ok := parseOverflowReport(reqResults); ok && ctxTier > 0 && reported > 0 {
+		mr.dens.note(model, scenario, mr.corpus[scenario], needChars, reported, ctxTier, "overflow400")
+		mr.emitStatus(fmt.Sprintf("上下文溢出：服务端实测 %d tokens（上限 %d）；仅标记不自动重测，该观测已入密度台账，run 结束后请按需重测", reported, capTok))
+		overflowAnom = &AnomalyInfo{
+			Type:     AnomalyCtxOverflow,
+			Label:    AnomalyLabel[AnomalyCtxOverflow],
+			Message:  fmt.Sprintf("被服务端以 HTTP 400 拒收：构造 prompt 实测 %d tokens 超上限 %d（语料池密度高估）；仅标记、不自动重测；服务端自报 token 数已写入密度台账，run 结束后用重测入口发起即可按完整上下文收敛", reported, capTok),
+			Severity: "warning",
+			Details: map[string]any{
+				"reported_tokens": reported,
+				"cap":             capTok,
+			},
+			IsRetryable: false,
+		}
+	}
 
 	// Aggregate results. The client already produces []*models.RequestResult
 	// (bench.RequestResult is an alias), so no per-field copying is needed.
-	reqResults := results
 
 	point := &models.Point{
 		Model:    model,
@@ -278,15 +398,32 @@ func (mr *MatrixRunner) runPoint(ctx context.Context, model, scenario string, ct
 		Rep:      rep,
 		Reqs:     reqResults,
 	}
+	point.CalibCpt = cpt
+	point.CalibSrc = cptSrc
+	if scale != 1 {
+		point.CtxScale = scale
+	}
 
 	// Point-level metrics: one pure fold over the request results (see
 	// aggregateMetrics for the caliber rules).
 	agg := aggregateMetrics(reqResults, conc, mr.rttS)
+
+	// Feed the measured density into the runtime chars-per-token ledger so
+	// later tiers size their filler from reality instead of the prior.
+	if agg.PromptTokens > 0 {
+		chars := 0
+		for _, m := range msgsList[0] {
+			chars += utf8.RuneCountInString(m.Content)
+		}
+		mr.observeCpt(model, scenario, chars, needChars, agg.PromptTokens, ctxTier)
+	}
 	point.AllOK = agg.AllOK
 	point.PromptTokens = agg.PromptTokens
 	point.TTFTS = agg.TTFTS
 	point.PrefillTokS = agg.PrefillTokS
 	point.PrefillNetTokS = agg.PrefillNetTokS
+	point.CacheHitTokens = agg.CacheHit
+	point.PrefillUncachedTokS = agg.PrefillUncachedTokS
 	point.DecodeTokS = agg.DecodeTokS
 	point.DecodeTokSAdj = agg.DecodeTokSAdj
 	point.DecodeTimeMs = agg.DecodeTimeMs
@@ -318,6 +455,24 @@ func (mr *MatrixRunner) runPoint(ctx context.Context, model, scenario string, ct
 			a.Details["req"] = r.ReqI
 			point.Anomalies = append(point.Anomalies, a)
 		}
+	}
+
+	// Tier-label deviation: the measured prompt_tokens must match the tier
+	// the row claims to be at, otherwise the label lies (server truncation
+	// or construction drift). Advisory, like every other anomaly.
+	if a := mr.detector.CheckCtxDeviation(ctxTier, agg.PromptTokens); a != nil {
+		point.Anomalies = append(point.Anomalies, *a)
+	}
+	// Short-side gate (LLM-SPEED _ctx_short): server-reported prompt short of
+	// the tier by >5% (and >2048 tok) means the label lies, regardless of the
+	// symmetric deviation band above.
+	if a := mr.detector.CheckCtxShort(ctxTier, reqResults); a != nil {
+		point.Anomalies = append(point.Anomalies, *a)
+	}
+	// Overflow provenance: the hard 400 is marked, not retried; the tag must stay
+	// visible so the row is never mistaken for a converged measurement.
+	if overflowAnom != nil {
+		point.Anomalies = append(point.Anomalies, *overflowAnom)
 	}
 
 	// Emit point completion event

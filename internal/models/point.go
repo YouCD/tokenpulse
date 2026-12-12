@@ -25,6 +25,17 @@ type Point struct {
 	// cannot explode the figure on small prompts. 0 when the RTT baseline was
 	// not measured — consumers fall back to PrefillTokS.
 	PrefillNetTokS float64 `json:"prefill_net_tok_s,omitempty"`
+	// Cache-hit accounting (LLM-SPEED): gateway-reported cached prompt tokens
+	// averaged over the requests that reported them, and the prefill rate over
+	// the *uncached* remainder. Omitted when the gateway reports no cache info.
+	CacheHitTokens      int     `json:"cache_hit,omitempty"`
+	PrefillUncachedTokS float64 `json:"prefill_uncached_tok_s,omitempty"`
+	// Construction coefficient for this point: the chars-per-token used to size
+	// the filler, and its provenance (prior / probe / run).
+	CalibCpt float64 `json:"calib_cpt,omitempty"`
+	CalibSrc string  `json:"calib_src,omitempty"`
+	// Filler scale applied to this point (corrected re-measurement); 0/absent = none.
+	CtxScale float64 `json:"ctx_scale,omitempty"`
 	// DecodeTokSAdj is the net decode speed: the mean of the per-request
 	// gap-corrected rates. Produced for conc=1 points only — under a
 	// concurrent batch the requests share server resources, so per-request
@@ -79,6 +90,12 @@ type RequestResult struct {
 	StallMs    float64 `json:"stall_ms,omitempty"`
 	StallCount int     `json:"stall_count,omitempty"`
 
+	// Cache-hit accounting (LLM-SPEED _cache_hit_from_usage): gateway-reported
+	// cached prompt tokens when the usage block exposes them; CacheReported is
+	// false when the gateway omits cache info entirely.
+	CacheHit      int  `json:"cache_hit,omitempty"`
+	CacheReported bool `json:"cache_reported,omitempty"`
+
 	FinishReason string `json:"finish_reason"`
 	// HTTPStatus records the gateway's HTTP status when the request failed at
 	// the transport level (0 = no HTTP response). The matrix's fatal-error
@@ -120,9 +137,19 @@ type Config struct {
 	Concurrencies []int    `json:"concurrencies"`
 	Repeats       int      `json:"repeats"`
 	MaxTokens     int      `json:"max_tokens"`
-	Temperature   float64  `json:"temperature"`
-	CacheMode     string   `json:"cache"`
-	ReplyMode     string   `json:"reply_mode"`
-	GatewayURL    string   `json:"gateway_url"`
-	TimeoutS      int      `json:"timeout_s"`
+	// Temperature is sent verbatim when >= 0 (0 = explicit deterministic
+	// sampling); a negative value omits the field so the gateway default applies.
+	Temperature float64 `json:"temperature"`
+	CacheMode   string  `json:"cache"`
+	ReplyMode   string  `json:"reply_mode"`
+	// CorpusDir points at a directory of real corpus material with
+	// per-scenario subdirectories (creative/, code/, ...). Empty keeps the
+	// built-in synthetic filler streams.
+	CorpusDir string `json:"corpus_dir"`
+	// Thinking mirrors LLM-SPEED's vocabulary: "auto" (default) sends nothing
+	// and follows the server default; "enabled"/"disabled" toggle the
+	// reasoning stream via chat_template_kwargs.enable_thinking.
+	Thinking   string `json:"thinking"`
+	GatewayURL string `json:"gateway_url"`
+	TimeoutS   int    `json:"timeout_s"`
 }

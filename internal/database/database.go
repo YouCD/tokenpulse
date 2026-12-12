@@ -62,8 +62,7 @@ func autoMigrate(db *gorm.DB) error {
 		&BenchmarkRun{},
 		&BenchmarkPoint{},
 		&BenchmarkRequest{},
-		&DensityLedger{},
-		&DensityLedgerAnchor{},
+		&DensityObsRow{},
 		&Provider{}, // 新增：供应商表
 		&RunGroup{}, // 用户自定义运行分组
 	); err != nil {

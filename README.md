@@ -9,6 +9,17 @@ LLM 推理性能测速工具：对 OpenAI 兼容网关发起矩阵式测速（�
 - **后端**：Go + Gin + GORM（纯 Go SQLite，无 CGO）
 - **前端**：Vue 3 + Element Plus + ECharts（Vite 构建，可嵌入二进制）
 
+## 设计宗旨
+
+**测真话。** 对 OpenAI 兼容网关做矩阵式推理性能测速，而每一个读数都必须诚实于自己的测量条件。速度数字本身不难采；难的是能回答“这个数字是在什么条件下测出来的”——档位的语料、温度、思考参数、缓存、网络往返，任何一项悄悄变了而读数没变，数字就是撒谎。
+
+四条操作原则：
+
+1. **标签不能说谎。** 上下文档位写多少就测多少，场景写什么就发什么语料；语料 `go:embed` 进二进制、温度锁 0、思考参数与部署上限靠探针实测。条件说谎时必须响：异常守卫、上下文偏档/偏短检测、部署上限自动检测都为此存在。
+2. **条件固定，异常留痕，不洗数据。** 异常只提示、不改读数、不替换点位；不重试到数字好看为止；口径变更（净/毛口径、缓存扣除）明说旧数据作废、重跑基线。
+3. **run 内只标记，重测由用户发起。** 上下文问题（偏档 >±15% 的 `ctx_deviation`、硬溢出 400 的 `ctx_overflow`）在 run 内**不自动补救**：只标记、不改读数。整个测试结束后，密度台账已含本轮全部观测——溢出拒收时服务端自报的 token 数也是一次测量，同样入台账——此时用户经 ↻ / 重测入口决定是否重测：新 run 按完整上下文定尺寸，自然收敛。原 run 不动，校正因子落 `ctx_scale` 留痕。run 内自动重测被明确放弃：它会在台账半知时花掉一次测量，还把问题藏在校正后面。
+4. **实测优先于猜测。** 能用探针实测的不靠先验（密度探针、思考参数探测、上限探测）；先验只是探针失败时的兜底，且兜底留痕（prior / probe / run 来源标注）。
+
 ## 快速开始
 
 ```bash
@@ -89,16 +100,27 @@ make run PORT=9000 DATA=/tmp/tp
 
 ### 测速引擎（`internal/bench`）
 
-- **单请求测速**：SSE 流式采集 TTFT、decode 窗口、usage token 数
+- **单请求测速**：SSE 流式采集 TTFT、decode 窗口、usage token 数；瞬态传输错误有限重试
 - **矩阵编排**：模型 × 场景 × 上下文档位 × 并发 × 重复次数
-- **SSE 实时事件**：`cfg / tick / point / status / finished` 推送
-- **7 个场景**：creative（创意写作）、code（代码生成）、agent（Agent 调用）、
-  translate（翻译）、asr（语音转写）、ocr（图像识别）、tts（语音合成）
-- **8 种异常守卫**：早停、退化重复、软超限、空回复、TTFT 异常、
-  输出异常、突发交付（网关缓冲冲刷）、停滞累积
-- **密度台账**：prompt 密度锚点 + 分段线性插值预测（`ledger.go`）
-- **校准**：probe 请求实测 token 密度，偏离超阈值自动重测（`calib.go`）
-- **历史管理**：`results/` 目录 JSON 归档与加载（`history.go`）
+- **SSE 实时事件**：`cfg / tick / point / status / preview / stopped / finished` 推送
+- **2 个场景**：creative（写作）、code（开发）；场景措辞与 LLM-SPEED 逐字对齐，
+  语料 `go:embed` 内嵌（`corpusdata/`），单二进制零配置即可复现同一 prompt 材料
+- **12 种异常守卫**（run 内仍发 11 种；`ctx_retry` 保留作历史数据展示）：早停、退化重复、软超限、空回复、TTFT 异常、输出异常、
+  突发交付（网关缓冲冲刷）、停滞累积、上下文偏档（实测 prompt 偏离档位标签 ±15%）、
+  上下文偏短（服务端实测短于档位 >5% 且 ≥2048 token，LLM-SPEED `_ctx_short` 口径）、
+  上下文溢出（硬 400 标记：服务端自报 token 数写入密度台账，不自动重测）、
+  上下文校正重测（历史留痕：旧版 run 内自动校正的 provenance，现已不发）
+- **密度台账**：字符/token 系数按实测 WMA 学习（探针先行、逐点冻结），
+  填充量按场景先验或实测密度构造（`matrix.go` / `density.go`）；
+  嵌套前缀记账（LLM-SPEED ADR-0005）：最近实测锚点 + 增量段边际密度
+  WMA，锚点之上的档位按「已知前缀 + 增量 × 边际」构造，偏差不再随档位放大；
+  跨运行持久化（SQLite `density_ledgers`，按分词器口径分子表、分段线性插值、
+  收口重放不覆写）：热 run 的档位直接落在 ±1% 内，冷 run 的首档漂移
+  由上一轮锚点收敛
+- **部署上限感知**：400 文本自动识别 `maximum context length`，超上限档位跳过、
+  贴边档位裁剪重测（`ctxplan.go`）
+- **缓存命中记账**：网关上报的缓存命中计入净 prefill 口径（`cache_hit` /
+  `prefill_uncached`）
 
 ### 服务端（`internal/server`）
 
@@ -139,9 +161,10 @@ make run PORT=9000 DATA=/tmp/tp
   "concurrencies": [1],
   "repeats": 3,
   "max_tokens": 1024,
-  "temperature": 0.7,
+  "temperature": 0,
   "cache": "bust",
-  "reply_mode": "free",
+  "reply_mode": "echo",
+  "thinking": "auto",
   "gateway_url": "http://host:port/v1/chat/completions",
   "api_key": "sk-...",
   "timeout_s": 300
@@ -163,11 +186,12 @@ token-pulse/
 │   ├── bench/               # 测速引擎
 │   │   ├── one.go           #   单请求测速（SSE 采集）
 │   │   ├── matrix.go        #   矩阵编排 + 事件流
-│   │   ├── scenarios.go     #   7 个场景注册表
-│   │   ├── anomaly.go       #   8 种异常守卫
-│   │   ├── ledger.go        #   密度台账与插值
-│   │   ├── calib.go         #   token 密度校准
-│   │   └── history.go       #   results/ JSON 历史管理
+│   │   ├── matrix_scenarios.go # 场景定义（措辞 / 先验 / 长度指引）
+│   │   ├── corpus.go        #   内嵌语料加载与流构造（corpusdata/）
+│   │   ├── anomaly.go       #   12 种异常守卫
+│   │   ├── density.go       #   跨运行密度台账（append-only 观测行 + 子表插值）
+│   │   ├── recheck.go       #   用户发起校正重测：档位构建史割线/锚校正
+│   │   └── ctxplan.go       #   部署上限感知与贴边裁剪
 │   ├── server/              # Gin HTTP 服务 + REST/SSE
 │   ├── database/            # GORM + SQLite 持久化
 │   └── models/              # 数据模型（Point 等）
@@ -176,7 +200,6 @@ token-pulse/
 │   ├── src/theme.ts                 # 主题 + 图表取色
 │   └── vite.config.ts               # dev 端口 3000，代理到后端
 ├── data/                    # SQLite 数据库（运行时生成）
-├── results/                 # 测速结果 JSON 归档 + 台账
 └── bin/                     # 构建产物（gitignore）
 ```
 
@@ -189,7 +212,7 @@ go run . --port 8081 --data ./data
 # 前端热重载（终端 2）：http://localhost:3000，API 代理到 8081
 cd web && npm install && npm run dev
 
-# 测试（64 个用例）
+# 测试
 go test ./...
 
 # 静态检查
@@ -200,9 +223,10 @@ golangci-lint run
 
 ## 数据存储
 
-- `data/tokenpulse.db`：SQLite（WAL），runs / providers / groups 等表，启动自动迁移
-- `results/`：每次运行的 JSON 归档、`*.anomaly.txt` 异常记录、
-  `prefill-ledger.v1` / `delivery-ledger.v1` 台账文件
+- `data/tokenpulse.db`：SQLite（WAL），runs / points / providers / groups 等表，
+  启动自动迁移；异常以 JSON 列随点位存档
+- 密度台账为 run 内内存账本（不持久化）：每次 run 从先验重新学习，
+  跨 run 不可比时以重跑基线为准
 
 ## 致谢
 

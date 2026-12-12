@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"sort"
 	"strconv"
 	"time"
 
@@ -80,6 +81,63 @@ func (s *Server) handleListRuns(c *gin.Context) {
 }
 
 // handleGetRun returns a specific run by ID
+// scenarioSpan is a read-side derivation of a scenario's wall-clock window:
+// min(start_abs) → max(last_abs) over the scenario's request rows. Nothing
+// new is written — benchmark_requests already persists the timestamps — so
+// old runs gain the view without a migration.
+type scenarioSpan struct {
+	Scenario string  `json:"scenario"`
+	StartAbs float64 `json:"start_abs"`
+	EndAbs   float64 `json:"end_abs"`
+	SpanS    float64 `json:"span_s"`
+}
+
+func computeScenarioSpans(points []models.Point) []scenarioSpan {
+	type acc struct{ start, end float64 }
+	accs := map[string]*acc{}
+	var order []string
+	for i := range points {
+		p := &points[i]
+		for _, r := range p.Reqs {
+			if r == nil {
+				continue
+			}
+			a := accs[p.Scenario]
+			if a == nil {
+				a = &acc{}
+				accs[p.Scenario] = a
+				order = append(order, p.Scenario)
+			}
+			if r.StartAbs > 0 && (a.start == 0 || r.StartAbs < a.start) {
+				a.start = r.StartAbs
+			}
+			// End of attempt: completion time when it streamed, else first token,
+			// else the request start (rejected/failed builds never reach first/last).
+			end := r.LastAbs
+			if end == 0 {
+				end = r.FirstAbs
+			}
+			if end == 0 {
+				end = r.StartAbs
+			}
+			if end > a.end {
+				a.end = end
+			}
+		}
+	}
+	sort.Strings(order)
+	spans := make([]scenarioSpan, 0, len(order))
+	for _, sc := range order {
+		a := accs[sc]
+		span := 0.0
+		if a.start > 0 && a.end > a.start {
+			span = a.end - a.start
+		}
+		spans = append(spans, scenarioSpan{Scenario: sc, StartAbs: a.start, EndAbs: a.end, SpanS: span})
+	}
+	return spans
+}
+
 func (s *Server) handleGetRun(c *gin.Context) {
 	runID := c.Param("run_id")
 
@@ -91,9 +149,10 @@ func (s *Server) handleGetRun(c *gin.Context) {
 	if runner, ok := s.runners[runID]; ok {
 		res := runner.Results()
 		resp := gin.H{
-			"run_id": runID,
-			"status": "running",
-			"points": res.Points,
+			"run_id":         runID,
+			"status":         "running",
+			"points":         res.Points,
+			"scenario_spans": computeScenarioSpans(res.Points),
 		}
 		if row, err := database.GetRun(runID); err == nil {
 			resp["config"] = row.ConvertToModelsConfig()
@@ -123,13 +182,14 @@ func (s *Server) handleGetRun(c *gin.Context) {
 
 	// Convert to response format
 	response := gin.H{
-		"run_id":      run.RunID,
-		"status":      run.Status,
-		"config":      run.ConvertToModelsConfig(),
-		"summary":     run.ConvertToModelsRun(),
-		"points":      modelPoints,
-		"started_at":  run.StartedAt,
-		"finished_at": run.FinishedAt,
+		"run_id":         run.RunID,
+		"status":         run.Status,
+		"config":         run.ConvertToModelsConfig(),
+		"summary":        run.ConvertToModelsRun(),
+		"points":         modelPoints,
+		"started_at":     run.StartedAt,
+		"finished_at":    run.FinishedAt,
+		"scenario_spans": computeScenarioSpans(modelPoints),
 	}
 
 	c.JSON(http.StatusOK, response)
@@ -200,6 +260,26 @@ func (s *Server) handleStartRun(c *gin.Context) {
 	// - User confirmation dialog in frontend
 	// - Version/timestamp in gateway_url
 
+	runID := s.startRun(cfg)
+
+	// Return JSON response immediately with run_id
+	// Frontend will subscribe to SSE events via GET /api/events/:run_id
+	c.JSON(http.StatusAccepted, gin.H{
+		"run_id":  runID,
+		"status":  "started",
+		"message": "Run started successfully, subscribe to /api/events/" + runID + " for real-time updates",
+	})
+}
+
+// startRun launches cfg in the background and returns its run id: creates the
+// event channel and runner, registers them, inserts the running placeholder,
+// and hands the engine off to runWg. Shared by handleStartRun and
+// handleRecheckDeviation so both paths persist and log identically.
+func (s *Server) startRun(cfg bench.MatrixConfig) string {
+	// Cross-run density ledger: every run persists its observations so the
+	// next run's tiers are built on piecewise history, not just its own probe.
+	cfg.Density = densityStore{}
+
 	// Create event channel for SSE
 	eventCh := make(chan any, 100)
 
@@ -234,15 +314,18 @@ func (s *Server) handleStartRun(c *gin.Context) {
 		Temperature:   cfg.Temperature,
 		CacheMode:     cfg.CacheMode,
 		ReplyMode:     cfg.ReplyMode,
+		CorpusDir:     cfg.CorpusDir,
+		Thinking:      cfg.Thinking,
 		TimeoutS:      cfg.TimeoutS,
+		CtxScale:      ctxScaleJSON(cfg.CtxScale),
 	}
 	if err := database.SaveRun(placeholder); err != nil {
 		log.GetLogger().Errorf("Failed to insert running placeholder for %s: %v", runID, err)
 	}
 
-	log.GetLogger().Infof("run %s accepted: gateway=%s models=%v scenarios=%v contexts=%v concurrencies=%v repeats=%d max_tokens=%d temperature=%v timeout=%ds cache_mode=%q reply_mode=%q — %d point(s) planned",
+	log.GetLogger().Infof("run %s accepted: gateway=%s models=%v scenarios=%v contexts=%v concurrencies=%v repeats=%d max_tokens=%d temperature=%v timeout=%ds cache_mode=%q reply_mode=%q corpus=%q thinking=%q — %d point(s) planned",
 		runID, cfg.GatewayURL, cfg.Models, cfg.Scenarios, cfg.Contexts, cfg.Concurrencies,
-		cfg.Repeats, cfg.MaxTokens, cfg.Temperature, cfg.TimeoutS, cfg.CacheMode, cfg.ReplyMode,
+		cfg.Repeats, cfg.MaxTokens, cfg.Temperature, cfg.TimeoutS, cfg.CacheMode, cfg.ReplyMode, cfg.CorpusDir, cfg.Thinking,
 		bench.PlannedPoints(cfg))
 
 	// Start run in background. runWg lets Server.Shutdown wait for this
@@ -276,12 +359,337 @@ func (s *Server) handleStartRun(c *gin.Context) {
 		s.mu.Unlock()
 	})
 
-	// Return JSON response immediately with run_id
-	// Frontend will subscribe to SSE events via GET /api/events/:run_id
+	return runID
+}
+
+// ctxScaleJSON serializes a corrected re-measurement scale map for storage;
+// an empty map persists as "" so plain runs keep reading as "no correction".
+func ctxScaleJSON(m map[string]float64) string {
+	if len(m) == 0 {
+		return ""
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+// handleRecheckDeviation starts a user-initiated corrected re-measurement of a
+// run: tiers whose measured prompt tokens landed off their label get their
+// filler scaled by 1/f in a fresh run. Never automatic (README 设计宗旨 #3):
+// the original run stays intact and the correction factors persist on the new
+// run. The gateway key is resolved from the provider matching the run's URL
+// (run rows redact their key at save time).
+func (s *Server) handleRecheckDeviation(c *gin.Context) {
+	runID := c.Param("run_id")
+	row, err := database.GetRun(runID)
+	if err != nil || row == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Run not found"})
+		return
+	}
+	// Re-measure opens only once the run is over: mid-run the ledger is still
+	// learning and the rows are half-known (README 设计宗旨 #3).
+	s.mu.RLock()
+	_, active := s.runners[runID]
+	s.mu.RUnlock()
+	if active {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "run 进行中：重测入口在 run 结束后开放"})
+		return
+	}
+	rows, err := database.GetPoints(runID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to load points: %v", err)})
+		return
+	}
+	pts := make([]models.Point, 0, len(rows))
+	failed := 0
+	for _, r := range rows {
+		pts = append(pts, models.Point{Scenario: r.Scenario, Ctx: r.Ctx, PromptTokens: r.PromptTokens})
+		if !r.AllOK || r.Err != "" {
+			failed++
+		}
+	}
+	chars, scales := bench.Corrections(pts, tierHistory(row))
+	if len(chars) == 0 && len(scales) == 0 {
+		// Failed tiers carry no measured prompt tokens, so deviation correction
+		// can never see them — point the user at the entry that can.
+		msg := "该 run 没有偏差超过 5% 的档位，无需校正重测"
+		if failed > 0 {
+			msg += fmt.Sprintf("；另有 %d 个失败档，请用「重测失败档」或失败行上的单档重测", failed)
+		}
+		c.JSON(http.StatusBadRequest, gin.H{"error": msg})
+		return
+	}
+
+	cfg := bench.MatrixConfig{Config: row.ConvertToModelsConfig()}
+	cfg.APIKey = resolveGatewayKey(row)
+	cfg.CtxScale = scales
+	cfg.CtxChars = chars
+
+	newID := s.startRun(cfg)
+	log.GetLogger().Infof("recheck of run %s started as %s with chars=%v scales=%v", runID, newID, cfg.CtxChars, cfg.CtxScale)
 	c.JSON(http.StatusAccepted, gin.H{
-		"run_id":  runID,
-		"status":  "started",
-		"message": "Run started successfully, subscribe to /api/events/" + runID + " for real-time updates",
+		"run_id":        newID,
+		"status":        "started",
+		"source_run_id": runID,
+		"ctx_scale":     scales,
+	})
+}
+
+// overflowReported reads the server-reported input token count off a failed
+// point's ctx_overflow anomaly (JSON numbers arrive as float64). The rejected
+// build's report is itself a measurement: used as a one-pair build history it
+// makes an overflow tier's re-measure converge even when the ledger rows
+// predate tier attribution.
+func overflowReported(p database.BenchmarkPoint) int {
+	if p.Anomalies == "" {
+		return 0
+	}
+	var anoms []models.AnomalyInfo
+	if err := json.Unmarshal([]byte(p.Anomalies), &anoms); err != nil {
+		return 0
+	}
+	for _, a := range anoms {
+		if a.Type != models.AnomalyCtxOverflow {
+			continue
+		}
+		if v, ok := a.Details["reported_tokens"].(float64); ok && v > 0 {
+			return int(v)
+		}
+		if v, ok := a.Details["reported_tokens"].(int); ok && v > 0 {
+			return v
+		}
+	}
+	return 0
+}
+
+// tierHistory loads the ledger's per-tier build history for a run's scenarios:
+// "scenario:tier" -> (chars, tokens) pairs, oldest first. Tier-tagged rows let
+// corrections use a tier's own composition response (secant/anchor) instead of
+// mixing anchors across tiers; legacy untagged rows simply yield no history
+// and the deviation fallback applies.
+func tierHistory(row *database.BenchmarkRun) map[string][][2]float64 {
+	out := map[string][][2]float64{}
+	var modelsList, scenarios []string
+	_ = json.Unmarshal([]byte(row.Models), &modelsList)
+	_ = json.Unmarshal([]byte(row.Scenarios), &scenarios)
+	if len(modelsList) == 0 {
+		return out
+	}
+	for _, sc := range scenarios {
+		key, ok := bench.LedgerKey(modelsList[0], sc)
+		if !ok {
+			continue
+		}
+		var rows []database.DensityObsRow
+		if err := database.DB.Where("ledger_key = ? AND tier > 0", key).Order("id ASC").Find(&rows).Error; err != nil {
+			continue
+		}
+		for _, r := range rows {
+			k := fmt.Sprintf("%s:%d", sc, r.Tier)
+			out[k] = append(out[k], [2]float64{r.Chars, r.Real})
+		}
+	}
+	return out
+}
+
+// resolveGatewayKey finds the provider matching the run's base URL; a key is
+// optional (local gateways run without auth) and a provider key wins over the
+// legacy key carried on the run row (new rows redact it at save time).
+func resolveGatewayKey(row *database.BenchmarkRun) string {
+	var providers []database.Provider
+	if err := database.DB.Find(&providers).Error; err == nil {
+		for _, p := range providers {
+			if p.BaseURL == row.BaseURL && p.APIKey != "" {
+				return p.APIKey
+			}
+		}
+	}
+	return row.APIKey
+}
+
+// handleRecheckTier re-measures exactly one (scenario, ctx) tier of a run in a
+// fresh single-tier run: the entry point for failed tiers (e.g. a hard 400
+// overflow, which produces no ledger observation and so cannot converge on its
+// own). The original run stays intact; the new run carries the source id in its
+// response for provenance.
+func (s *Server) handleRecheckTier(c *gin.Context) {
+	runID := c.Param("run_id")
+	var body struct {
+		Scenario string `json:"scenario"`
+		Ctx      int    `json:"ctx"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil || body.Scenario == "" || body.Ctx <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "需要 scenario 与 ctx 正整数"})
+		return
+	}
+	row, err := database.GetRun(runID)
+	if err != nil || row == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Run not found"})
+		return
+	}
+	// Re-measure opens only once the run is over (README 设计宗旨 #3).
+	s.mu.RLock()
+	_, active := s.runners[runID]
+	s.mu.RUnlock()
+	if active {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "run 进行中：重测入口在 run 结束后开放"})
+		return
+	}
+	rows, err := database.GetPoints(runID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to load points: %v", err)})
+		return
+	}
+	found := false
+	var mp models.Point
+	rep := 0
+	for _, r := range rows {
+		if r.Scenario == body.Scenario && r.Ctx == body.Ctx {
+			found = true
+			mp = models.Point{Scenario: r.Scenario, Ctx: r.Ctx, PromptTokens: r.PromptTokens}
+			rep = overflowReported(r)
+			break
+		}
+	}
+	if !found {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "该 run 没有此档位（scenario/ctx），无可重测"})
+		return
+	}
+
+	cfg := bench.MatrixConfig{Config: row.ConvertToModelsConfig()}
+	cfg.Scenarios = []string{body.Scenario}
+	cfg.Contexts = []int{body.Ctx}
+	cfg.APIKey = resolveGatewayKey(row)
+	// The tier's own build history (secant/anchor) beats a blind 1/f: an
+	// overflow-failed tier converges from the rejected build's server-reported
+	// count, a deviating tier from its measured ratio (bench.CorrectionScales).
+	hist := tierHistory(row)
+	chars, scales := bench.Corrections([]models.Point{mp}, hist)
+	if len(chars) > 0 {
+		cfg.CtxChars = chars
+	}
+	if rep > 0 && len(chars) == 0 && mp.PromptTokens <= 0 {
+		// Legacy ledger rows carry no tier attribution: the rejected build's
+		// server-reported count still yields a converging ratio on the current
+		// sizing base (the rejected build is itself the measurement).
+		scales = map[string]float64{fmt.Sprintf("%s:%d", body.Scenario, body.Ctx): float64(body.Ctx) / float64(rep)}
+	}
+	if len(scales) > 0 {
+		cfg.CtxScale = scales
+	}
+
+	newID := s.startRun(cfg)
+	log.GetLogger().Infof("tier recheck of run %s (%s/%d) started as %s with chars=%v scales=%v", runID, body.Scenario, body.Ctx, newID, cfg.CtxChars, cfg.CtxScale)
+	c.JSON(http.StatusAccepted, gin.H{
+		"run_id":        newID,
+		"status":        "started",
+		"source_run_id": runID,
+		"scenario":      body.Scenario,
+		"ctx":           body.Ctx,
+	})
+}
+
+// handleRecheckFailed re-measures every FAILED tier of a run in one fresh run:
+// the run-level entry point for the 「128K 失败了怎么重测」 question — failed
+// tiers produce no ledger observation and cannot converge on their own. Failed
+// pairs spanning multiple scenarios are refused (the matrix is a cross product;
+// use the per-row single-tier re-measure for mixed failures).
+func (s *Server) handleRecheckFailed(c *gin.Context) {
+	runID := c.Param("run_id")
+	row, err := database.GetRun(runID)
+	if err != nil || row == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Run not found"})
+		return
+	}
+	// Re-measure opens only once the run is over (README 设计宗旨 #3).
+	s.mu.RLock()
+	_, active := s.runners[runID]
+	s.mu.RUnlock()
+	if active {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "run 进行中：重测入口在 run 结束后开放"})
+		return
+	}
+	rows, err := database.GetPoints(runID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to load points: %v", err)})
+		return
+	}
+	seen := map[string]bool{}
+	scenSet := map[string]bool{}
+	var contexts []int
+	ctxSeen := map[int]bool{}
+	var failedPts []models.Point
+	repMap := map[string]int{}
+	hist := tierHistory(row)
+	for _, r := range rows {
+		if r.AllOK && r.Err == "" {
+			continue
+		}
+		key := fmt.Sprintf("%s:%d", r.Scenario, r.Ctx)
+		if rep := overflowReported(r); rep > 0 {
+			repMap[key] = rep
+		}
+		if !seen[key] {
+			seen[key] = true
+			scenSet[r.Scenario] = true
+			if !ctxSeen[r.Ctx] {
+				ctxSeen[r.Ctx] = true
+				contexts = append(contexts, r.Ctx)
+			}
+		}
+		failedPts = append(failedPts, models.Point{Scenario: r.Scenario, Ctx: r.Ctx, PromptTokens: r.PromptTokens})
+	}
+	if len(seen) == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "该 run 没有失败档位，无需重测"})
+		return
+	}
+	scenarios := make([]string, 0, len(scenSet))
+	for sc := range scenSet {
+		scenarios = append(scenarios, sc)
+	}
+	if len(scenarios) > 1 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "失败档位跨多个场景，请用失败行上的单档重测逐档发起"})
+		return
+	}
+
+	cfg := bench.MatrixConfig{Config: row.ConvertToModelsConfig()}
+	cfg.Scenarios = scenarios
+	cfg.Contexts = contexts
+	cfg.APIKey = resolveGatewayKey(row)
+	// Failed tiers carry no measured tokens; the tier's own build history (or,
+	// on legacy rows, the rejected builds' server-reported counts) is the only
+	// converging evidence.
+	chars, scales := bench.Corrections(failedPts, hist)
+	for _, p := range failedPts {
+		k := fmt.Sprintf("%s:%d", p.Scenario, p.Ctx)
+		if _, ok := chars[k]; ok {
+			continue
+		}
+		if _, ok := scales[k]; ok {
+			continue
+		}
+		if rep := repMap[k]; rep > 0 && p.PromptTokens <= 0 {
+			scales[k] = float64(p.Ctx) / float64(rep)
+		}
+	}
+	if len(chars) > 0 {
+		cfg.CtxChars = chars
+	}
+	if len(scales) > 0 {
+		cfg.CtxScale = scales
+	}
+
+	newID := s.startRun(cfg)
+	log.GetLogger().Infof("failed-tier recheck of run %s (%v @ %v) started as %s with chars=%v scales=%v", runID, scenarios, contexts, newID, cfg.CtxChars, cfg.CtxScale)
+	c.JSON(http.StatusAccepted, gin.H{
+		"run_id":        newID,
+		"status":        "started",
+		"source_run_id": runID,
+		"scenarios":     scenarios,
+		"contexts":      contexts,
+		"failed_count":  len(seen),
 	})
 }
 
@@ -372,12 +780,17 @@ func (s *Server) saveRunToDatabase(runID string, cfg bench.MatrixConfig, results
 	}
 	run.StartedAt = startedAt
 	run.FinishedAt = finishedAt
-	// A circuit-breaker abort (results.Err set) means the gateway rejected
-	// everything — the run is a failure, not a completed measurement, even
-	// though points were persisted. Keep it distinguishable in the run list.
-	if results.Err != "" {
+	// A stopped run keeps its stopped marker: the UI maps 'stopped' to the
+	// cancelled run card, so persisting it as 'completed' would mislabel a
+	// half-run as a finished measurement. A circuit-breaker abort
+	// (results.Err set) means the gateway rejected everything — failure, not
+	// completion, even though points were persisted.
+	switch {
+	case results.Stopped:
+		run.Status = "stopped"
+	case results.Err != "":
 		run.Status = "failed"
-	} else {
+	default:
 		run.Status = "completed"
 	}
 
@@ -392,7 +805,10 @@ func (s *Server) saveRunToDatabase(runID string, cfg bench.MatrixConfig, results
 	run.Temperature = cfg.Temperature
 	run.CacheMode = cfg.CacheMode
 	run.ReplyMode = cfg.ReplyMode
+	run.CorpusDir = cfg.CorpusDir
+	run.Thinking = cfg.Thinking
 	run.TimeoutS = cfg.TimeoutS
+	run.CtxScale = ctxScaleJSON(cfg.CtxScale)
 
 	run.TotalPoints = len(results.Points)
 	run.CompletedPoints = pointCount
@@ -426,13 +842,18 @@ func (s *Server) saveRunToDatabase(runID string, cfg bench.MatrixConfig, results
 			PrefillTokS:  point.PrefillTokS,
 			DecodeTokS:   point.DecodeTokS,
 
-			PrefillNetTokS: point.PrefillNetTokS,
-			DecodeTokSAdj:  point.DecodeTokSAdj,
-			DecodeTimeMs:   point.DecodeTimeMs,
-			RttMs:          point.RttMs,
-			StallMs:        point.StallMs,
-			StallCount:     point.StallCount,
-			MaxGapMs:       point.MaxGapMs,
+			PrefillNetTokS:  point.PrefillNetTokS,
+			CacheHit:        point.CacheHitTokens,
+			PrefillUncached: point.PrefillUncachedTokS,
+			CalibCpt:        point.CalibCpt,
+			CalibSrc:        point.CalibSrc,
+			CtxScale:        point.CtxScale,
+			DecodeTokSAdj:   point.DecodeTokSAdj,
+			DecodeTimeMs:    point.DecodeTimeMs,
+			RttMs:           point.RttMs,
+			StallMs:         point.StallMs,
+			StallCount:      point.StallCount,
+			MaxGapMs:        point.MaxGapMs,
 
 			TotalS: point.TotalS,
 			Err:    point.Err,

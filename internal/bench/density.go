@@ -1,0 +1,340 @@
+package bench
+
+import (
+	"crypto/sha1"
+	"encoding/hex"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Cross-run persisted density ledger (LLM-SPEED density-ledger v2, ported to
+// SQLite). One key per (model, scenario, corpus fingerprint); under a key sit
+// one or more sub-tables — one per tokenizer caliber — each holding
+// piecewise anchors (filler chars, measured prompt_tokens). Construction
+// interpolates between the two anchors bracketing the target tier instead of
+// extrapolating one slope across a density step (the +38.5% class of incident);
+// below the smallest anchor it refuses to extrapolate, above the largest it
+// follows the last segment.
+//
+// Attribution is by observed density, not an exact fingerprint: probe
+// readings carry ~1% inherent jitter, so a 5% relative tolerance groups
+// same-tokenizer deployments together and only a real vocabulary change
+// opens a new sub-table (max 3, LRU by last use).
+const (
+	DensityLedgerMaxPoints    = 96   // anchor cap; thinning keeps the max anchor
+	DensityLedgerMergeChars   = 64   // anchors within this char delta merge (new wins)
+	DensityLedgerTol          = 0.05 // sub-table attribution tolerance
+	DensityLedgerMaxSubtables = 3    // sub-tables per key, LRU evicted
+	DensityLedgerCoverRatio   = 1.25 // tier up to 1.25× max anchor still covered
+)
+
+// DensitySub is one tokenizer caliber's piecewise density table.
+type DensitySub struct {
+	Density float64      `json:"density"`          // caliber density at table creation
+	Source  string       `json:"source,omitempty"` // deployment that created the table (never overwritten)
+	Seen    float64      `json:"seen"`             // last-use timestamp for LRU
+	Anchors [][2]float64 `json:"anchors"`          // [filler chars, prompt_tokens], char-ascending, token-monotonic
+}
+
+// DensityObs is one persisted density observation. The store is append-only:
+// writers INSERT rows and never read-modify-write, so there is no
+// load-merge-save window and concurrent runs cannot lose each other's
+// observations. Sub-tables and anchors are a read-side materialization of
+// these rows (ledgerNoteInto), never a second source of truth.
+type DensityObs struct {
+	Chars  float64 // filler chars of the observation
+	Real   float64 // measured prompt_tokens
+	Dens   float64 // observed chars/token (attribution key)
+	Source string  // deployment that made the reading
+	Seen   float64 // unix ts, LRU input
+	// Tier is the scenario tier (prompt label) measured; 0 on legacy rows.
+	// Corrections read a tier's own history through it (see CorrectionScales).
+	Tier int
+}
+
+// DensityStore persists density observations (SQLite in production).
+type DensityStore interface {
+	LoadRaw(key string) ([]DensityObs, error)
+	Append(key string, o DensityObs) error
+}
+
+// DensityLedger caches the materialized sub-tables per key for one run and
+// appends every observation to the store as it is measured.
+type DensityLedger struct {
+	store DensityStore
+	mu    sync.Mutex
+	subs  map[string][]DensitySub // cached materialized view, lazily loaded
+}
+
+// NewDensityLedger wires the ledger to a store; a nil store disables it.
+func NewDensityLedger(store DensityStore) *DensityLedger {
+	if store == nil {
+		return nil
+	}
+	return &DensityLedger{store: store, subs: map[string][]DensitySub{}}
+}
+
+// corpusFP fingerprints the embedded corpus stream for a scenario so content
+// changes (vendored updates, fallback pool swaps) invalidate old tables
+// instead of slicing new content with old densities.
+func corpusFP(docs []string) string {
+	if len(docs) == 0 {
+		return ""
+	}
+	sum := sha1.Sum([]byte(strings.Join(docs, "\x00")))
+	return hex.EncodeToString(sum[:])[:12]
+}
+
+func ledgerKey(model, scenario, fp string) string {
+	return model + "|" + scenario + "@" + fp
+}
+
+// LedgerKey returns the persisted ledger key for one (model, scenario) using
+// the embedded corpus fingerprint, so server-side corrections can read a
+// scenario's build history without a runner. ok=false when the scenario has
+// no corpus material (nothing was ever persisted under a key).
+func LedgerKey(model, scenario string) (string, bool) {
+	fp := corpusFP(LoadCorpus("", scenario, maxCorpusFileBytes))
+	if fp == "" {
+		return "", false
+	}
+	return ledgerKey(model, scenario, fp), true
+}
+
+// note records one measured observation: appends it to the store (the only
+// persistent write path) and folds it into the cached sub-tables so later
+// tiers of the same run benefit immediately. Store errors are best-effort:
+// the in-run cache stays authoritative for this run either way.
+func (d *DensityLedger) note(model, scenario string, docs []string, needChars, promptTokens, tier int, source string) {
+	if d == nil || needChars <= 0 || promptTokens <= 0 {
+		return
+	}
+	fp := corpusFP(docs)
+	if fp == "" {
+		return
+	}
+	key := ledgerKey(model, scenario, fp)
+	now := float64(time.Now().Unix())
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	obs := DensityObs{
+		Chars: float64(needChars), Real: float64(promptTokens),
+		Dens: float64(needChars) / float64(promptTokens), Source: source, Seen: now,
+		Tier: tier,
+	}
+	_ = d.store.Append(key, obs)
+	d.subs[key] = ledgerNoteInto(d.loadLocked(key), obs.Chars, obs.Real, obs.Dens, source, now)
+}
+
+// Subs returns the materialized sub-tables for a key (diagnostics/tests).
+func (d *DensityLedger) Subs(model, scenario string, docs []string) []DensitySub {
+	if d == nil {
+		return nil
+	}
+	fp := corpusFP(docs)
+	if fp == "" {
+		return nil
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.loadLocked(ledgerKey(model, scenario, fp))
+}
+
+func (d *DensityLedger) loadLocked(key string) []DensitySub {
+	if subs, ok := d.subs[key]; ok {
+		return subs
+	}
+	rows, err := d.store.LoadRaw(key)
+	subs := []DensitySub{}
+	if err == nil {
+		for _, o := range rows {
+			subs = ledgerNoteInto(subs, o.Chars, o.Real, o.Dens, o.Source, o.Seen)
+		}
+	}
+	d.subs[key] = subs
+	return subs
+}
+
+// needChars answers the piecewise-linear sizing question: how many filler
+// chars does tier `target` prompt_tokens need, per the ledger? It reports
+// false when no sub-table covers the tier or interpolation degenerates, so
+// the caller falls back to the in-run marginal/overall paths.
+func (d *DensityLedger) needChars(model, scenario string, docs []string, target int, fallback float64) (int, bool) {
+	if d == nil || target <= 0 {
+		return 0, false
+	}
+	fp := corpusFP(docs)
+	if fp == "" {
+		return 0, false
+	}
+	key := ledgerKey(model, scenario, fp)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var best *DensitySub
+	subs := d.loadLocked(key)
+	for i := range subs {
+		s := &subs[i]
+		if len(s.Anchors) == 0 {
+			continue
+		}
+		maxTok := s.Anchors[len(s.Anchors)-1][1]
+		if float64(target) > maxTok*DensityLedgerCoverRatio {
+			continue
+		}
+		if best == nil || len(s.Anchors) > len(best.Anchors) {
+			best = s
+		}
+	}
+	if best == nil {
+		return 0, false
+	}
+	n := ledgerInterp(best.Anchors, target, fallback)
+	if n > 0 {
+		return n, true
+	}
+	return 0, false
+}
+
+// ledgerNoteInto folds one observation into a sub-table list (attribution by
+// density tolerance, then anchor merge/monotonic/thin). The single merge
+// entry point: run-start materialization and in-run notes share it, so the
+// two calibers cannot diverge.
+func ledgerNoteInto(subs []DensitySub, chars, real, density float64, source string, now float64) []DensitySub {
+	subs, idx := ledgerPick(subs, density, source, now)
+	subs[idx].Anchors = ledgerAdd(subs[idx].Anchors, chars, real)
+	return subs
+}
+
+// ledgerPick attributes an observation to a sub-table (creating one when no
+// existing table is within tolerance), evicting the least-recently-seen table
+// beyond the cap.
+func ledgerPick(subs []DensitySub, density float64, source string, now float64) ([]DensitySub, int) {
+	if density > 0 {
+		best, bestDev := -1, -1.0
+		for i := range subs {
+			d := subs[i].Density
+			if d <= 0 {
+				continue
+			}
+			dev := abs(density-d) / d
+			if dev <= DensityLedgerTol && (bestDev < 0 || dev < bestDev) {
+				best, bestDev = i, dev
+			}
+		}
+		if best >= 0 {
+			subs[best].Seen = now
+			// Source is filled once and never overwritten: the machine that
+			// created the table is its caliber provenance.
+			if subs[best].Source == "" {
+				subs[best].Source = source
+			}
+			return subs, best
+		}
+	}
+	if len(subs) >= DensityLedgerMaxSubtables {
+		lru := 0
+		for i := 1; i < len(subs); i++ {
+			if subs[i].Seen < subs[lru].Seen {
+				lru = i
+			}
+		}
+		subs = append(subs[:lru], subs[lru+1:]...)
+	}
+	subs = append(subs, DensitySub{Density: density, Source: source, Seen: now})
+	return subs, len(subs) - 1
+}
+
+// ledgerAdd merges one observation into an anchor list: near points merge
+// (new wins), char-ascending order, tokens forced monotonic (a reading that
+// goes backwards signals a caliber mismatch and is dropped, never folded),
+// density clamp, and equal-distance thinning that keeps the max anchor.
+func ledgerAdd(anchors [][2]float64, chars, real float64) [][2]float64 {
+	if chars <= 0 || real <= 0 {
+		return anchors
+	}
+	if !(chars/real >= 0.3 && chars/real <= 20) {
+		return anchors
+	}
+	pts := make([][2]float64, 0, len(anchors)+1)
+	for _, p := range anchors {
+		if abs(p[0]-chars) > DensityLedgerMergeChars {
+			pts = append(pts, p)
+		}
+	}
+	pts = append(pts, [2]float64{chars, real})
+	// char-ascending sort
+	for i := 1; i < len(pts); i++ {
+		for j := i; j > 0 && pts[j][0] < pts[j-1][0]; j-- {
+			pts[j], pts[j-1] = pts[j-1], pts[j]
+		}
+	}
+	mono := make([][2]float64, 0, len(pts))
+	for _, p := range pts {
+		if len(mono) > 0 && p[1] <= mono[len(mono)-1][1] {
+			continue
+		}
+		mono = append(mono, p)
+	}
+	if len(mono) > DensityLedgerMaxPoints {
+		step := float64(len(mono)) / DensityLedgerMaxPoints
+		kept := make([][2]float64, 0, DensityLedgerMaxPoints)
+		for i := 0; i < DensityLedgerMaxPoints-1; i++ {
+			idx := int(float64(i) * step)
+			if idx > len(mono)-1 {
+				idx = len(mono) - 1
+			}
+			kept = append(kept, mono[idx])
+		}
+		if kept[len(kept)-1][0] < mono[len(mono)-1][0] {
+			kept = append(kept, mono[len(mono)-1])
+		}
+		mono = kept
+	}
+	return mono
+}
+
+// ledgerInterp inverts the piecewise density table: filler chars needed for
+// `target` prompt_tokens. Only the segment bracketing the target is used —
+// new corpus segments describe themselves, not a neighbouring slope. Below
+// the smallest anchor it returns 0 (no downward extrapolation: the first
+// segment's slope skips intermediate density traps and produced +89.7%
+// constructions on real hardware); above the largest it follows the last
+// segment; single anchors and degenerate slopes return 0 so the caller falls
+// back to the marginal/overall paths instead of pretending.
+func ledgerInterp(anchors [][2]float64, target int, fallback float64) int {
+	if len(anchors) < 2 {
+		return 0
+	}
+	t := float64(target)
+	if t <= anchors[0][1] {
+		return 0
+	}
+	for i := 0; i+1 < len(anchors); i++ {
+		c1, t1 := anchors[i][0], anchors[i][1]
+		c2, t2 := anchors[i+1][0], anchors[i+1][1]
+		if t <= t2 {
+			if c2 <= c1 || t2 <= t1 {
+				return 0
+			}
+			return int(c1 + (t-t1)*(c2-c1)/(t2-t1) + 0.5)
+		}
+	}
+	c1, t1 := anchors[len(anchors)-2][0], anchors[len(anchors)-2][1]
+	c2, t2 := anchors[len(anchors)-1][0], anchors[len(anchors)-1][1]
+	slope := fallback
+	if t2 > t1 {
+		slope = (c2 - c1) / (t2 - t1)
+	}
+	if slope <= 0 {
+		return 0
+	}
+	return int(c2 + (t-t2)*slope + 0.5)
+}
+
+func abs(f float64) float64 {
+	if f < 0 {
+		return -f
+	}
+	return f
+}

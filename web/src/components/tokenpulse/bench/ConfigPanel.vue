@@ -77,19 +77,17 @@
 
       <el-form-item class="ctx-item scen-item">
         <template #label>
-          <div class="flexrow">
-            <span>测试场景</span>
-            <el-checkbox
-              class="select-all"
-              size="small"
-              :model-value="allScenariosSelected"
-              :indeterminate="someScenariosSelected"
-              @change="toggleAllScenarios"
-            >
-              全选
-            </el-checkbox>
-          </div>
+          <span>测试场景</span>
         </template>
+        <el-checkbox
+          class="select-all"
+          size="small"
+          :model-value="allScenariosSelected"
+          :indeterminate="someScenariosSelected"
+          @change="toggleAllScenarios"
+        >
+          全选
+        </el-checkbox>
         <el-checkbox-group v-model="props.selection.scenarios" class="length-checkboxes">
           <el-checkbox v-for="sc in scenarios" :key="sc.id" :value="sc.id" size="small">
             {{ sc.label }}
@@ -112,6 +110,8 @@
             </el-checkbox>
           </div>
         </template>
+        <!-- Single group laid out as a 5-column grid so the wrapped second
+             row lines up column-for-column with the first. -->
         <el-checkbox-group v-model="props.selection.lengths" class="length-checkboxes">
           <el-checkbox v-for="len in lengths" :key="len" :value="len" size="small">
             {{ formatLength(len) }}
@@ -123,26 +123,43 @@
         </div>
       </el-form-item>
 
-      <div class="row2">
-        <el-form-item label="重复次数 / 长度" class="inline-item">
-          <el-input-number v-model="props.selection.repeats" :min="1" :max="5" size="small" />
+      <div class="cfg-row">
+        <el-form-item label="重复" class="tight-item">
+          <el-input-number v-model="props.selection.repeats" :min="1" :max="5" size="small" style="width: 72px" />
+        </el-form-item>
+      </div>
+      <div class="cfg-row">
+        <el-form-item label="输出上限" class="tight-item">
+          <el-radio-group v-model="props.selection.maxTokens" class="max-tokens-radio" size="small">
+            <el-radio-button :value="256">256</el-radio-button>
+            <el-radio-button :value="512">512</el-radio-button>
+            <el-radio-button :value="1024">1024</el-radio-button>
+          </el-radio-group>
         </el-form-item>
       </div>
 
-      <el-form-item>
-        <template #label>
-          <div class="flexrow" style="margin-bottom: 8px">
-            <label class="lbl" style="margin: 0">输出上限 max_tokens</label>
-            <span class="spacer"></span>
-            <span class="rangeval">{{ formatInt(props.selection.maxTokens) }} tok</span>
-          </div>
-        </template>
-        <el-radio-group v-model="props.selection.maxTokens" class="max-tokens-radio">
-          <el-radio-button :value="256">256</el-radio-button>
-          <el-radio-button :value="512">512</el-radio-button>
-          <el-radio-button :value="1024">1024</el-radio-button>
-        </el-radio-group>
-      </el-form-item>
+      <div class="cfg-row">
+        <el-form-item label="思考" class="tight-item">
+          <el-radio-group v-model="props.selection.thinking" size="small">
+            <el-radio value="auto">自动</el-radio>
+            <el-radio value="enabled">开启</el-radio>
+            <el-radio value="disabled">关闭</el-radio>
+          </el-radio-group>
+        </el-form-item>
+      </div>
+      <div class="cfg-row">
+        <el-form-item label="回复模式" class="tight-item">
+          <el-radio-group v-model="props.selection.replyMode" size="small">
+            <el-tooltip content="测下限" placement="top">
+              <el-radio value="free">自由生成</el-radio>
+            </el-tooltip>
+            <el-tooltip content="测上限" placement="top">
+              <el-radio value="echo">模版续写</el-radio>
+            </el-tooltip>
+          </el-radio-group>
+        </el-form-item>
+      </div>
+
     </el-form>
 
     <div class="cfg-est">
@@ -179,7 +196,7 @@ import {
   CircleClose,
   Setting,
 } from '@element-plus/icons-vue'
-import { formatInt, formatLength, CONTEXT_LENGTHS, SCENARIOS } from '../format'
+import { formatLength, CONTEXT_LENGTHS, SCENARIOS } from '../format'
 import type { Provider, Selection } from '../store'
 import type { LiveState } from '../composables/useLiveRun'
 
@@ -267,9 +284,8 @@ function handleProviderChange(providerId: string) {
   flex: none;
   line-height: 1;
   white-space: nowrap;
-  /* fixed label column so the Provider / Model controls start at the
-     same x position */
-  width: 100px;
+  /* fixed label column so every control in the panel starts at the same x */
+  width: 108px;
 }
 
 .inline-item :deep(.el-form-item__content) {
@@ -280,6 +296,47 @@ function handleProviderChange(providerId: string) {
 /* conditional hint (e.g. 尚未加载模型列表) wraps to its own line */
 .inline-item .hint {
   flex-basis: 100%;
+}
+
+/* Compact single-line control rows: labels pinned to their text width so
+   two short controls fit the 362px sidebar column on one line. */
+.cfg-row {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+.cfg-row :deep(.el-form-item) {
+  margin-bottom: 12px;
+}
+/* Keep the max_tokens radio trio on a single line instead of wrapping. */
+.cfg-row :deep(.el-radio-group) {
+  flex-wrap: nowrap;
+}
+/* Round-dot radios: EP's default 30px gap would overflow the 330px column. */
+.cfg-row :deep(.el-radio) {
+  margin-right: 14px;
+}
+/* label-position="top" forces display:block on form items; restore the
+   single-line label+control layout for the compact rows. */
+.tight-item.el-form-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.tight-item :deep(.el-form-item__label) {
+  width: 108px;
+  flex: none;
+  padding-right: 6px;
+  line-height: 24px;
+  white-space: nowrap;
+}
+.tight-item :deep(.el-form-item__content) {
+  margin-left: 0;
+}
+.tight-item.grow {
+  flex: 1;
+  min-width: 0;
 }
 
 /* Provider management button: compact icon next to the select. flex:none so
@@ -335,6 +392,8 @@ function handleProviderChange(providerId: string) {
    not need the stacked layout the nine context tiers require. These rules sit
    after the .ctx-item ones on purpose — both compile to the same specificity,
    so source order is what lets margin-bottom:0 win over 12px. */
+/* Scenario row: label + 全选 and the checkbox group on a single line,
+   label pinned to the panel's fixed column. */
 .scen-item.el-form-item {
   display: flex;
   align-items: center;
@@ -344,9 +403,7 @@ function handleProviderChange(providerId: string) {
 .scen-item :deep(.el-form-item__label) {
   margin-bottom: 0;
   flex: none;
-  /* .inline-item pins the label to a 100px column so the Provider / Model
-     controls align; here the label is the only thing on its row. */
-  width: auto;
+  width: 108px;
   white-space: nowrap;
   line-height: 1;
 }
@@ -354,5 +411,8 @@ function handleProviderChange(providerId: string) {
 .scen-item :deep(.el-form-item__content) {
   flex: 1;
   margin-left: 0;
+  /* gap between the 全选 chip and the checkbox group */
+  gap: 10px;
 }
+
 </style>

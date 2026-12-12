@@ -41,6 +41,8 @@ export interface LiveState {
   controller: AbortController | null
   sig: AbortSignal | null
   firstErr: boolean
+  /** Latest engine status lines (probe / calibration), newest last. */
+  statusMsgs: string[]
 }
 
 export function useLiveRun() {
@@ -68,6 +70,7 @@ export function useLiveRun() {
     controller: null,
     sig: null,
     firstErr: false,
+    statusMsgs: [],
   })
 
   const liveActive = computed(() => store.liveRun.active)
@@ -76,8 +79,8 @@ export function useLiveRun() {
 
   /** Called when the backend reports finished/stopped, so the caller can
    *  refresh the persisted run list (wired by App to useRunsData.loadRuns). */
-  let onRunSettled: (() => void) | null = null
-  function setOnRunSettled(fn: (() => void) | null) {
+  let onRunSettled: (() => Promise<void> | void) | null = null
+  function setOnRunSettled(fn: (() => Promise<void> | void) | null) {
     onRunSettled = fn
   }
 
@@ -109,6 +112,7 @@ export function useLiveRun() {
         // The backend wraps the config under data.cfg: {type, started_at, cfg}.
         live.value.config = data.cfg || data
         live.value.preview = ''
+        live.value.statusMsgs = []
         live.value.points = []
         live.value.wallT0 = Date.now()
         lastTickKey = null
@@ -153,6 +157,11 @@ export function useLiveRun() {
       onStatus: (data) => {
         if (data.msg && data.msg.includes('RTT')) {
           live.value.phase = '校准中'
+        }
+        // Engine status lines (density probe, calibration drift, cap
+        // detection) surface in the monitor instead of being dropped.
+        if (data.msg) {
+          live.value.statusMsgs = [...live.value.statusMsgs, String(data.msg)].slice(-3)
         }
       },
       onPoint: (data) => {
@@ -229,28 +238,52 @@ export function useLiveRun() {
         live.value.firstErr = true
         ElMessage.error(data?.msg || '测速任务被中止')
       },
-      onStopped: () => {
+      onStopped: async () => {
         live.value.active = false
         live.value.cancelled = true
+        // The live run object stays the records panel's source until reload;
+        // without this its status stays 'running' and the re-measure entries
+        // (gated on run-ended) stay hidden until a page refresh.
+        if (live.value.run) live.value.run.status = 'cancelled'
         store.updateLiveRun({ id: null })
         if (eventSubscription) {
           eventSubscription()
           eventSubscription = null
         }
-        onRunSettled?.()
+        try {
+          await onRunSettled?.()
+        } catch {
+          /* list refresh is best-effort */
+        }
+        // Swap the SSE placeholder for the persisted record (real run name /
+        // status) once the refreshed list contains it, so the records header
+        // stops showing the live 测速运行 placeholder after the end.
+        const persisted = store.runs.find((r) => r.id === runId)
+        if (persisted) live.value.run = persisted
         ElMessage.info('测速任务已停止')
       },
-      onFinished: () => {
+      onFinished: async () => {
         live.value.active = false
         live.value.finalized = true
+        // Same reason as onStopped: flip the live run's status so the
+        // end-gated re-measure entries appear without a reload.
+        if (live.value.run) live.value.run.status = 'done'
         store.updateLiveRun({ id: null })
         if (eventSubscription) {
           eventSubscription()
           eventSubscription = null
         }
         // The backend persists the run before emitting "finished", so the
-        // fresh list now contains it — refresh without a page reload.
-        onRunSettled?.()
+        // fresh list now contains it — refresh without a page reload, then
+        // swap the placeholder object for the persisted record (same as
+        // onStopped) so the header shows the real run name after the end.
+        try {
+          await onRunSettled?.()
+        } catch {
+          /* list refresh is best-effort */
+        }
+        const persisted = store.runs.find((r) => r.id === runId)
+        if (persisted) live.value.run = persisted
         if (live.value.firstErr) {
           // Circuit-breaker abort: the run ended early, "完成" would be a lie.
           ElMessage.error('测速任务已中止，结果仅供参考')
@@ -330,14 +363,21 @@ export function useLiveRun() {
 
   async function stopTest() {
     if (liveActive.value && liveRunId.value) {
+      // Optimistic flip: the press must have a visible reaction the instant it
+      // happens (button swaps to 开始新测速, monitor freezes), so flip before
+      // awaiting and roll back only if the POST actually fails. The backend
+      // cancels the run's context on Stop(), so in-flight streams die at once.
+      const id = liveRunId.value
+      live.value.active = false
+      live.value.cancelled = true
       try {
-        await api.stopRun(liveRunId.value)
+        await api.stopRun(id)
         stopEventSubscription()
-        live.value.active = false
-        live.value.cancelled = true
         store.updateLiveRun({ id: null })
         ElMessage.info('测速任务已停止')
       } catch (error) {
+        live.value.active = true
+        live.value.cancelled = false
         ElMessage.error(`停止测速失败: ${error instanceof Error ? error.message : String(error)}`)
       }
     } else if (liveActive.value) {

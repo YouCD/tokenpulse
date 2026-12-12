@@ -219,6 +219,7 @@ export function useRunsData(deps: LiveRunDeps) {
             ? {
                 ...r,
                 rows,
+                scenarioSpans: d.scenario_spans || [],
                 config: {
                   ...r.config,
                   lengths: d.config?.contexts || [],
@@ -228,6 +229,8 @@ export function useRunsData(deps: LiveRunDeps) {
                   scenarios: d.config?.scenarios || [],
                   repeats: d.config?.repeats || 1,
                   maxTokens: d.config?.max_tokens || r.config.maxTokens,
+                  replyMode: d.config?.reply_mode || 'free',
+                  thinking: d.config?.thinking || 'auto',
                 },
               }
             : r,
@@ -311,6 +314,79 @@ export function useRunsData(deps: LiveRunDeps) {
     ElMessage.success('CSV 导出成功')
   }
 
+  // User-initiated corrected re-measurement: the engine never re-measures by
+  // itself (README 设计宗旨 #3), so the run list offers a button that asks the
+  // backend to scale deviating tiers' filler and start a fresh run.
+  function recheckRun(runId: string) {
+    ElMessageBox.confirm(
+      '将按该 run 实测偏差校正填充字符并新建一次测速（原 run 保留，校正因子随新 run 留痕）。偏差 ≤5% 的 run 会被拒绝。',
+      '校正重测',
+      { confirmButtonText: '新建测速', cancelButtonText: '取消', type: 'info' },
+    )
+      .then(async () => {
+        try {
+          const res = await fetch(`/api/runs/${runId}/recheck-deviation`, { method: 'POST' })
+          const data = await res.json()
+          if (!res.ok) throw new Error(data?.error || `recheck ${res.status}`)
+          ElMessage.success(`校正重测 run 已创建：${data.run_id}`)
+          void loadRunsFromBackend()
+        } catch (e) {
+          ElMessage.error(e instanceof Error ? e.message : '校正重测启动失败')
+        }
+      })
+      .catch(() => {})
+  }
+
+  // Single-tier re-measurement: a fresh run covering exactly one
+  // (scenario, ctx) tier. Failed tiers (hard 400 overflow) produce no ledger
+  // observation, so they cannot converge on their own — this button is the
+  // entry point that gives them a retry path (with the overflow rescale).
+  function recheckTier(runId: string, scenario: string, ctx: number) {
+    ElMessageBox.confirm(
+      `将新建一次单档测速重测 ${scenario} / ${ctx} 档（原 run 保留；台账已含本轮观测，重测按完整上下文收敛）。`,
+      '重测此档',
+      { confirmButtonText: '新建测速', cancelButtonText: '取消', type: 'info' },
+    )
+      .then(async () => {
+        try {
+          const res = await fetch(`/api/runs/${runId}/recheck-tier`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ scenario, ctx }),
+          })
+          const data = await res.json()
+          if (!res.ok) throw new Error(data?.error || `recheck-tier ${res.status}`)
+          ElMessage.success(`单档重测 run 已创建：${data.run_id}`)
+          void loadRunsFromBackend()
+        } catch (e) {
+          ElMessage.error(e instanceof Error ? e.message : '单档重测启动失败')
+        }
+      })
+      .catch(() => {})
+  }
+
+  // Run-level failed-tier re-measurement: one fresh run covering exactly the
+  // failed tiers of the source run (backend refuses mixed-scenario failures).
+  function recheckFailed(runId: string) {
+    ElMessageBox.confirm(
+      '将新建一次 run 重测该组全部失败档位（原 run 保留；台账已含本轮观测，重测按完整上下文收敛）。',
+      '重测失败档',
+      { confirmButtonText: '新建测速', cancelButtonText: '取消', type: 'info' },
+    )
+      .then(async () => {
+        try {
+          const res = await fetch(`/api/runs/${runId}/recheck-failed`, { method: 'POST' })
+          const data = await res.json()
+          if (!res.ok) throw new Error(data?.error || `recheck-failed ${res.status}`)
+          ElMessage.success(`失败档重测 run 已创建：${data.run_id}`)
+          void loadRunsFromBackend()
+        } catch (e) {
+          ElMessage.error(e instanceof Error ? e.message : '失败档重测启动失败')
+        }
+      })
+      .catch(() => {})
+  }
+
   function deleteRun(runId: string) {
     ElMessageBox.confirm('确定要删除这组测试数据吗？', '确认删除', {
       confirmButtonText: '确定',
@@ -362,5 +438,8 @@ export function useRunsData(deps: LiveRunDeps) {
     exportRun,
     deleteRun,
     bulkDelete,
+    recheckRun,
+    recheckTier,
+    recheckFailed,
   }
 }

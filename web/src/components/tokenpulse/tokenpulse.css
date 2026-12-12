@@ -726,9 +726,13 @@ default header margin */
 }
 
 .length-checkboxes {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
+  /* 5-column grid: the wrapped second row (9 lengths → 5 + 4) stays
+     aligned column-for-column with the first row. */
+  display: grid;
+  grid-template-columns: repeat(5, max-content);
+  column-gap: 12px;
+  row-gap: 12px;
+  justify-content: start;
   /* No extra margin-top: Element Plus already puts 8px between the
      (label-position="top") label and the content, same as every other
      form item. An additional margin here made the group sit lower
@@ -971,6 +975,13 @@ so EP internals are
 .stream-status {
   color: var(--magenta);
   font-size: 11.5px;
+}
+
+.stream-statuses {
+  padding: 0 13px 8px;
+  color: var(--dim);
+  font-size: 11.5px;
+  line-height: 1.7;
 }
 
 .stream-idle {
@@ -1437,6 +1448,43 @@ bold label */
   line-height: 1.2;
 }
 
+/* Re-measure entries in the app palette: EP's light-theme skins (default and
+   plain-warning) render cream pills on the dark surface and clash with the
+   chrome. Amber marks the corrective flavour; the icon chip stays square so a
+   usually-absent button does not add visual weight to the status cell. */
+.recheck-btn.el-button {
+  height: 26px;
+  width: 26px;
+  padding: 0;
+  border-radius: 8px;
+  background: var(--surface2);
+  border: 1px solid var(--line2);
+  color: var(--amber);
+}
+
+.recheck-btn.el-button:hover {
+  background: color-mix(in srgb, var(--amber) 12%, var(--surface2));
+  border-color: color-mix(in srgb, var(--amber) 55%, transparent);
+  color: var(--amber);
+}
+
+/* Run-level failed-tier entry: same amber chip with a label. */
+.recheck-failed-btn.el-button {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--amber) 10%, var(--surface2));
+  border: 1px solid color-mix(in srgb, var(--amber) 45%, transparent);
+  color: var(--amber);
+  font-size: 12px;
+}
+
+.recheck-failed-btn.el-button:hover {
+  background: color-mix(in srgb, var(--amber) 16%, var(--surface2));
+  border-color: color-mix(in srgb, var(--amber) 65%, transparent);
+  color: var(--amber);
+}
+
 /* Detail head action buttons: compact chip style with visible chrome */
 .detail-head .el-button {
   height: 28px;
@@ -1896,6 +1944,17 @@ bold label */
   height: 12px;
   border-radius: 2px;
   background: var(--cyan);
+}
+
+/* Scenario wall-clock window: pinned to the right edge of the header row
+   (the red-boxed dead space in the records panel), muted so the scenario
+   name stays the primary reading. */
+.record-table-label .scen-span {
+  margin-left: auto;
+  color: var(--faint);
+  font-size: 10.5px;
+  font-weight: 500;
+  white-space: nowrap;
 }
 
 /* ============================== Empty State ============================== */
@@ -2413,4 +2472,33 @@ table.pivot tr.avg td {
   50% {
     opacity: 0;
   }
+}
+
+/* 上下文列：长度数字 + 偏档徽标。偏档描述的是本行的档位标签（实测 prompt
+   偏离档位），与长度同列才读得通；状态列只留解码/输出类守卫。 */
+.ctx-cell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+/* 场景时间线行：每个场景一个 nowrap 芯片，换行不拆芯片。 */
+.scen-spans {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 11.5px;
+}
+
+.scen-span {
+  white-space: nowrap;
+}
+
+.ctx-dev-tag {
+  height: 18px;
+  padding: 0 6px;
+  font-size: 10.5px;
+  line-height: 16px;
+  cursor: default;
 }

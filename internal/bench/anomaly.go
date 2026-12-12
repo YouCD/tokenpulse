@@ -27,6 +27,10 @@ const (
 	AnomalyOutputAnomaly = models.AnomalyOutputAnomaly
 	AnomalyFlushAnomaly  = models.AnomalyFlushAnomaly
 	AnomalyStallAnomaly  = models.AnomalyStallAnomaly
+	AnomalyCtxDeviation  = models.AnomalyCtxDeviation
+	AnomalyCtxShort      = models.AnomalyCtxShort
+	AnomalyCtxRetry      = models.AnomalyCtxRetry
+	AnomalyCtxOverflow   = models.AnomalyCtxOverflow
 )
 
 // AnomalyDetector performs anomaly detection on benchmark results
@@ -41,7 +45,7 @@ type AnomalyDetector struct {
 	StallMaxCount       int     // 5 stalls allowed
 
 	// Physical limits
-	MaxPhysicalTTFTRatio float64 // 1000 tokens/sec (physical upper bound)
+	MaxPhysicalTTFTRatio float64 // 1e6 tokens/sec: above any real prefill, trips only on glitched timing
 	MinPhysicalTTFTRatio float64 // 10 tokens/sec (physical lower bound)
 }
 
@@ -55,7 +59,7 @@ func NewAnomalyDetector() *AnomalyDetector {
 		FlushMaxChunks:       3,
 		StallThreshold:       1.0,
 		StallMaxCount:        5,
-		MaxPhysicalTTFTRatio: 1000.0,
+		MaxPhysicalTTFTRatio: 1e6,
 		MinPhysicalTTFTRatio: 10.0,
 	}
 }
@@ -89,12 +93,21 @@ func (ad *AnomalyDetector) CheckResult(result *RequestResult, maxTokens int) []A
 		})
 	}
 
-	// Check for TTFT anomaly (physically impossible)
-	// NOTE: result.TTFT is in milliseconds; the physical ratios are per second.
+	// Check for TTFT anomaly.
+	// NOTE: result.TTFT is in milliseconds; the ratios are per second.
+	//
+	// The too-fast side is a broken-timing tripwire, not a hardware verdict:
+	// real prefill throughput spans orders of magnitude by model and GPU
+	// (hundreds to tens of thousands of tok/s, cache hits higher still), so a
+	// fixed "physical upper bound" low enough to mean anything false-positives
+	// on ordinary hardware. The ceiling sits above anything real prefill
+	// reaches — only a glitched clock (sub-millisecond TTFT on a multi-k-token
+	// prompt) trips it. The too-slow side keeps a low bar since it flags
+	// measurements worth retrying.
 	if result.PromptTokens > 0 && result.TTFT > 0 {
 		ttftRatio := float64(result.PromptTokens) / (result.TTFT / 1000)
 
-		// Too fast (physically impossible)
+		// Too fast (clock glitch: no real prefill, cached or not, reaches this)
 		if ttftRatio > ad.MaxPhysicalTTFTRatio {
 			anomalies = append(anomalies, AnomalyInfo{
 				Type:  AnomalyTTFTAnomaly,
@@ -164,6 +177,103 @@ func (ad *AnomalyDetector) CheckBatch(results []*RequestResult, maxTokens int) [
 	}
 
 	return batchAnomalies
+}
+
+// ctxDeviationTolerance is the allowed relative gap between a point's tier
+// label and the server-measured prompt_tokens. Inside ±15% the tier label is
+// trustworthy; outside it the row's context is not what the label says
+// (server-side truncation, or our construction drifting short/long) and the
+// row must not be compared against the label or across deployments.
+const ctxDeviationTolerance = 0.15
+
+// Short-side gate mirrors LLM-SPEED's _ctx_short (ADR-0136): a point whose
+// server-reported prompt_tokens falls short of its tier label by more than
+// 5% (and more than 2048 tokens) is not a reading of that tier at all — the
+// label lies and the row is incomparable across rounds/deployments. Same-round
+// jitter sits inside ±1%, so 5% is noise-free; real historical short points
+// were -8.2% and -21.2%, which this gate catches and a symmetric ±15% gate
+// would silently miss. Facts only, no cause attribution: the engine cannot
+// tell server-side truncation from our own construction drift.
+const (
+	ctxShortRatio     = 0.05
+	ctxShortMinTokens = 2048
+	ctxShortMinTier   = 1024
+)
+
+// CheckCtxShort implements the short-side gate over a point's successful
+// requests. It only judges when every successful request reported a real
+// usage.prompt_tokens (UsageReal) — a char-estimate fallback or a self-
+// referential construction target would be arguing with itself. Failed
+// requests are excluded from the vote, as in LLM-SPEED.
+func (ad *AnomalyDetector) CheckCtxShort(ctxTier int, reqs []*RequestResult) *AnomalyInfo {
+	if ctxTier < ctxShortMinTier || len(reqs) == 0 {
+		return nil
+	}
+	ok, got := 0, -1
+	for _, r := range reqs {
+		if r == nil || r.Err != "" {
+			continue
+		}
+		if !r.UsageReal {
+			return nil
+		}
+		ok++
+		if got < 0 || r.PromptTokens < got {
+			got = r.PromptTokens
+		}
+	}
+	if ok == 0 || got <= 0 {
+		return nil
+	}
+	dropped := ctxTier - got
+	if dropped <= max(ctxShortMinTokens, int(ctxShortRatio*float64(ctxTier))) {
+		return nil
+	}
+	return &AnomalyInfo{
+		Type:  AnomalyCtxShort,
+		Label: AnomalyLabel[AnomalyCtxShort],
+		Message: fmt.Sprintf("服务端实测 prompt_tokens 最小 %d 比档位 %d 少 %d（超过 %.0f%% 或 2048 token 下限；档位 <1024 不判，2048 地板为噪声守卫）——本行不是本档读数，跨轮/跨部署不可比；原因不指认（服务端截断或构造偏短皆有可能）",
+			got, ctxTier, dropped, ctxShortRatio*100),
+		Severity: "warning",
+		Details: map[string]any{
+			"ctx":      ctxTier,
+			"reported": got,
+			"dropped":  dropped,
+		},
+		IsRetryable: false,
+	}
+}
+
+// CheckCtxDeviation compares a point's measured prompt_tokens against its
+// tier label. Point-level rather than request-level: the tier is a property
+// of the point, and the measured value is the aggregate over its requests.
+// Returns nil when the measurement is missing or inside tolerance.
+func (ad *AnomalyDetector) CheckCtxDeviation(ctxTier, promptTokens int) *AnomalyInfo {
+	if ctxTier <= 0 || promptTokens <= 0 {
+		return nil
+	}
+	ratio := float64(promptTokens) / float64(ctxTier)
+	if ratio >= 1-ctxDeviationTolerance && ratio <= 1+ctxDeviationTolerance {
+		return nil
+	}
+	dir := "偏短"
+	if ratio > 1 {
+		dir = "偏长"
+	}
+	return &AnomalyInfo{
+		Type:  AnomalyCtxDeviation,
+		Label: AnomalyLabel[AnomalyCtxDeviation],
+		Message: fmt.Sprintf("实测 prompt_tokens %d 偏离档位 %d tokens（%.0f%%，%s）——服务端截断或构造偏差，本行读数与设定档位、与其他轮次不可比",
+			promptTokens, ctxTier, ratio*100, dir),
+		Severity: "warning",
+		Details: map[string]any{
+			"ctx":      ctxTier,
+			"reported": promptTokens,
+			"ratio":    ratio,
+			"delta":    promptTokens - ctxTier,
+		},
+		IsRetryable: false,
+	}
 }
 
 // CheckDegenerateOutput checks for repetitive output patterns

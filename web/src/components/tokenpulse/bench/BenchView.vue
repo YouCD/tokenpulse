@@ -32,7 +32,12 @@
           :model-id="props.selection.modelId"
           :current-provider="currentProvider"
         />
-        <RecordsPanel :live="props.live" :runs="props.runs" />
+        <RecordsPanel
+          :live="props.live"
+          :runs="props.runs"
+          @recheck-tier="$emit('recheck-tier', $event)"
+          @recheck-failed="$emit('recheck-failed', $event)"
+        />
       </div>
     </div>
 
@@ -72,6 +77,8 @@ const props = defineProps<{
 }>()
 
 defineEmits<{
+  'recheck-tier': [payload: { run_id: string; scenario: string; ctx: number }]
+  'recheck-failed': [string]
   'start-test': []
   'stop-test': []
   'update-sel': [Partial<Selection>]

@@ -17,6 +17,7 @@
           @toggle-compare="$emit('toggle-compare', $event)"
           @export-run="$emit('export-run', $event)"
           @delete-run="$emit('delete-run', $event)"
+          @recheck-run="$emit('recheck-run', $event)"
           @bulk-delete="$emit('bulk-delete', $event)"
           @update-ui="$emit('update-ui', $event)"
         />
@@ -30,8 +31,14 @@
             :in-compare="props.ui.compareIds.includes(selectedRun.id)"
             @toggle-compare="$emit('toggle-compare', $event)"
             @delete-run="$emit('delete-run', $event)"
+            @recheck-run="$emit('recheck-run', $event)"
+            @recheck-failed="$emit('recheck-failed', $event)"
           />
-          <ContextBrowserPanel :run="selectedRun" :ui="props.ui" />
+          <ContextBrowserPanel
+            :run="selectedRun"
+            :ui="props.ui"
+            @recheck-tier="$emit('recheck-tier', $event)"
+          />
         </template>
         <div v-else class="empty">
           <el-icon size="24"><TrendCharts /></el-icon>
@@ -74,6 +81,9 @@ defineEmits<{
   'toggle-compare': [string]
   'export-run': [string]
   'delete-run': [string]
+  'recheck-run': [string]
+  'recheck-failed': [string]
+  'recheck-tier': [payload: { run_id: string; scenario: string; ctx: number }]
   'bulk-delete': [string[]]
   'update-ui': [Partial<UIState>]
 }>()

@@ -33,6 +33,8 @@ export interface ApiConfig {
   temperature: number
   cache: string
   reply_mode: string
+  corpus_dir?: string
+  thinking?: string
   gateway_url: string
   timeout_s: number
 }
@@ -91,6 +93,18 @@ export interface ApiPoint {
    *  half of TTFT. Absent/0 when the RTT probe failed — fall back to
    *  prefill_tok_s. */
   prefill_net_tok_s?: number
+  /** Mean gateway-reported cached prompt tokens across the requests that
+   *  reported them; 0/absent when the gateway reports no cache info. */
+  cache_hit?: number
+  /** Prefill rate over the *uncached* remainder (net caliber). Absent when
+   *  no cache info was reported. */
+  prefill_uncached_tok_s?: number
+  /** Construction coefficient (chars/token) used to size this point's filler. */
+  calib_cpt?: number
+  /** Provenance of the coefficient: prior / probe / run. */
+  calib_src?: string
+  /** Filler scale applied (corrected re-measurement); absent = none. */
+  ctx_scale?: number
   /** Net decode speed: mean of the per-request gap-corrected rates (conc=1
    *  only). Fall back to decode_tok_s. */
   decode_tok_s_adj?: number
@@ -131,6 +145,8 @@ export interface StartRunRequest {
   repeats: number
   max_tokens: number
   temperature: number
+  reply_mode: string
+  thinking: string
   gateway_url: string
   api_key: string
 }
@@ -328,6 +344,10 @@ class ApiService {
           eventSource.close()
           break
         default:
+          // Contract guard: unknown SSE types are loud, never silently dropped
+          // (bare data: frames give the browser no native routing, so the
+          // type switch above is the whole protocol — see DESIGN.md §7/§10.4).
+          console.warn('[tokenpulse] unknown SSE event type:', (data as { type?: string }).type)
           break
       }
     }
@@ -386,6 +406,16 @@ export interface BenchRow {
   pfillTps: number
   /** Net prefill speed (RTT deducted); 0 falls back to pfillTps. */
   pfillNetTps: number
+  /** Mean gateway-reported cached prompt tokens (0 = none reported). */
+  cacheHit: number
+  /** Prefill speed over the uncached remainder; 0 = no cache info reported. */
+  pfillUncachedTps: number
+  /** Construction coefficient (chars/token) for the point's filler. */
+  calibCpt: number
+  /** Provenance of the coefficient: prior / probe / run. */
+  calibSrc: string
+  /** Filler scale applied (corrected re-measurement); 0 = none. */
+  ctxScale: number
   /** RTT baseline in ms behind the net figures (0 = probe failed). */
   rttMs: number
   dec: number
@@ -408,6 +438,15 @@ export interface BenchRow {
   preview: string
   err: string
   anomalies: ApiAnomaly[]
+  /** Wall-clock window of this point's requests (Unix seconds): earliest
+   *  start_abs, latest last_abs. Scenario table headers derive their start
+   *  time and total duration from these (same aggregation the run detail's
+   *  scenario_spans uses). */
+  startAbs: number
+  lastAbs: number
+  /** Latest first-token time (Unix seconds, 0 when none streamed): the
+   *  fallback end for attempts that died before completing (400 rejects). */
+  firstAbs: number
 }
 
 /** Map a backend point (SSE `point` event or GET /api/runs/:id) to a BenchRow.
@@ -418,13 +457,48 @@ export interface BenchRow {
  *  decode_tok_s as Σout_tokens / Σdecode_window, so only the sum turns back
  *  into a correct decode duration.
  */
+/** The context-tier deviation tag describes the row's tier label, so it
+ *  renders beside the length figure in the 上下文 column instead of sitting in
+ *  the status pile with the decode/output guards. Status shows the rest. */
+export function ctxDevAnomaly(r: BenchRow): ApiAnomaly | undefined {
+  return (r.anomalies || []).find((a) => a.type === 'ctx_deviation')
+}
+
+/** Rows whose context tier is marked off: deviation / overflow / legacy
+ *  auto-correct provenance. These are the rows the user may re-measure once
+ *  the run has ended — the ledger then holds this run's observations (including
+ *  the token count a rejected build reported), so the re-measure converges. */
+export function ctxMarked(r: BenchRow): boolean {
+  return (r.anomalies || []).some(
+    (a) => a.type === 'ctx_deviation' || a.type === 'ctx_overflow' || a.type === 'ctx_retry'
+  )
+}
+
+/** Anomalies for the status column: everything except the tier-deviation tag. */
+export function statusAnomalies(r: BenchRow): ApiAnomaly[] {
+  return (r.anomalies || []).filter((a) => a.type !== 'ctx_deviation')
+}
+
 export function pointToRow(p: ApiPoint): BenchRow {
   const reqs = p.reqs || []
   const out = reqs.reduce((s, r) => s + (r.out_tokens || 0), 0)
   const errReq = reqs.find((r) => r.err)
   const decTpsAdj = p.decode_tok_s_adj || 0
 
+  // Wall-clock window of the point's requests: earliest start, latest finish.
+  let startAbs = 0
+  let lastAbs = 0
+  let firstAbs = 0
+  for (const r of reqs) {
+    if (r.start_abs > 0 && (startAbs === 0 || r.start_abs < startAbs)) startAbs = r.start_abs
+    if (r.last_abs > lastAbs) lastAbs = r.last_abs
+    if (r.first_abs > firstAbs) firstAbs = r.first_abs
+  }
+
   return {
+    startAbs,
+    lastAbs,
+    firstAbs,
     scenario: p.scenario || '',
     len: p.ctx,
     rep: p.rep,
@@ -434,6 +508,11 @@ export function pointToRow(p: ApiPoint): BenchRow {
     prefill: p.prefill_tok_s ? ((p.prompt_tokens || 0) / p.prefill_tok_s) * 1000 : 0,
     pfillTps: p.prefill_tok_s || 0,
     pfillNetTps: p.prefill_net_tok_s || 0,
+    cacheHit: p.cache_hit || 0,
+    pfillUncachedTps: p.prefill_uncached_tok_s || 0,
+    calibCpt: p.calib_cpt || 0,
+    calibSrc: p.calib_src || '',
+    ctxScale: p.ctx_scale || 0,
     rttMs: p.rtt_ms || 0,
     dec: p.decode_tok_s ? (out / p.decode_tok_s) * 1000 : 0,
     decTps: p.decode_tok_s || 0,
@@ -470,7 +549,12 @@ export function convertStartRunRequest(sel: any, provider: any): StartRunRequest
     concurrencies: [1],
     repeats: sel.repeats,
     max_tokens: sel.maxTokens,
-    temperature: 0.7,
+    // LLM-SPEED parity: no user-facing knob, deterministic sampling fixed.
+    temperature: 0,
+    reply_mode: sel.replyMode || 'free',
+    // corpus_dir omitted on purpose: the corpus compiled into the binary
+    // (embedded) is the default; the backend field stays for old configs.
+    thinking: sel.thinking || 'auto',
     gateway_url: provider.baseUrl,
     api_key: provider.apiKey || '',
   }

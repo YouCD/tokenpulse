@@ -19,6 +19,24 @@
           <el-icon><Switch /></el-icon>
           {{ props.inCompare ? '已在对比 ✓' : '加入对比' }}
         </el-button>
+        <el-tooltip
+          v-if="failedCount && recheckEnabled"
+          content="重测失败档位（新建 run 只跑失败档；台账已含本轮观测，重测按完整上下文收敛）"
+          placement="top"
+        >
+          <el-button size="small" class="recheck-failed-btn" @click="$emit('recheck-failed', props.run.id)">
+            重测失败档（{{ failedCount }}）
+          </el-button>
+        </el-tooltip>
+        <el-tooltip content="按实测偏差校正重测（新建 run）" placement="top">
+          <el-button
+            size="small"
+            class="recheck-btn"
+            @click="$emit('recheck-run', props.run.id)"
+          >
+            <el-icon><RefreshRight /></el-icon>
+          </el-button>
+        </el-tooltip>
         <el-tooltip content="删除这组数据" placement="top">
           <el-button size="small" class="del-btn" @click="$emit('delete-run', props.run.id)">
             <el-icon><Delete /></el-icon>
@@ -65,6 +83,16 @@
       />
       <div class="ro-text">{{ providerLabel }}</div>
 
+      <!-- 场景时间线：读侧派生的场景级起止（该场景全部请求的 min(start)→max(last)）。
+           不新增写入路径：请求级时间戳早已落库，这里只是聚合展示。 -->
+      <div v-if="props.run.scenarioSpans?.length" class="meta-full">
+        <div class="meta-l">场景时间线（各场景实测起止）</div>
+        <div class="scen-spans">
+          <span v-for="sp in props.run.scenarioSpans" :key="sp.scenario" class="scen-span mono">
+            {{ scenarioShort(sp.scenario) }} {{ formatClock(sp.start_abs) }} → {{ formatClock(sp.end_abs) }}（{{ formatDuration(sp.span_s * 1000) }}）
+          </span>
+        </div>
+      </div>
       <div class="meta-full">
         <div class="meta-l">备注 Notes</div>
         <el-input
@@ -86,8 +114,8 @@
 // straight onto the run object (the store's runs watcher persists them via
 // PUT /api/runs/:id/annotate).
 import { ref, computed, watch, nextTick } from 'vue'
-import { Switch, Delete } from '@element-plus/icons-vue'
-import { formatStamp, scenarioShort } from '../format'
+import { Switch, Delete, RefreshRight } from '@element-plus/icons-vue'
+import { formatClock, formatDuration, formatStamp, scenarioShort } from '../format'
 import { runAvg } from '../avg'
 import RunAvgTiles from '../common/RunAvgTiles.vue'
 import type { Run } from '../store'
@@ -101,7 +129,21 @@ const props = defineProps<{
 defineEmits<{
   'toggle-compare': [string]
   'delete-run': [string]
+  'recheck-run': [string]
+  'recheck-failed': [string]
 }>()
+
+// Failed tiers get a run-level entry point: the run header grows a button when
+// any point failed (e.g. a hard 400 overflow tier), because a failed tier
+// produces no ledger observation and can never converge on its own.
+// Re-measure entries open only once the run is over (README 宗旨 #3).
+const recheckEnabled = computed(() =>
+  !['pending', 'running'].includes(String(props.run.status)),
+)
+
+const failedCount = computed(
+  () => ((props.run?.rows || []) as { ok: boolean }[]).filter((r) => !r.ok).length,
+)
 
 const runModelId = ref('')
 const runNote = ref('')
