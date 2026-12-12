@@ -315,7 +315,8 @@ const emit = defineEmits<{
 
 // 平均值脚注：只对成功行求均（失败行的 0 值不进分母），数组顺序逐格镜像
 // 可见叶子列：[场景?] 上下文/轮次/Prompt tok/TTFT/速度/未缓存/净速/均速/
-// 净耗时/总耗时/输出tok/状态(n/总)/重测列。
+// 净耗时/总耗时/输出tok/状态（状态脚注留空：行内点已表达成败，
+// 失败档计数在头部「重测失败档」按钮里，计数格属重复信息）。
 const summary = (): string[] => {
   const okRows = props.rows.filter((r) => r.ok)
   const n = okRows.length
@@ -337,7 +338,7 @@ const summary = (): string[] => {
     n ? formatDuration(avg((r) => r.netTime)) : dash,
     n ? formatDuration(avg((r) => r.decTime || r.dec)) : dash,
     n ? formatInt(avg((r) => r.out)) : dash,
-    `${n}/${props.rows.length}`,
+    '',
   ]
 }
 </script>

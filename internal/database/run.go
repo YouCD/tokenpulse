@@ -140,6 +140,34 @@ func DeleteRunCascade(runID string) error {
 		if err := tx.Where("run_id = ?", runID).Delete(&BenchmarkRun{}).Error; err != nil {
 			return err
 		}
+		// Dangling group references: a deleted run id left in run_groups would
+		// render as an invisible member in every group it belonged to. Strip it
+		// in the same transaction so groups stay truthful.
+		var groups []RunGroup
+		if err := tx.Find(&groups).Error; err != nil {
+			return err
+		}
+		for i := range groups {
+			if groups[i].RunIDs == "" {
+				continue
+			}
+			ids := parseJSONStringArray(groups[i].RunIDs)
+			kept := make([]string, 0, len(ids))
+			for _, id := range ids {
+				if id != runID {
+					kept = append(kept, id)
+				}
+			}
+			if len(kept) != len(ids) {
+				b, err := json.Marshal(kept)
+				if err != nil {
+					return err
+				}
+				if err := tx.Model(&RunGroup{}).Where("id = ?", groups[i].ID).Update("run_ids", string(b)).Error; err != nil {
+					return err
+				}
+			}
+		}
 		return nil
 	}); err != nil {
 		return fmt.Errorf("delete run cascade failed: %w", err)
