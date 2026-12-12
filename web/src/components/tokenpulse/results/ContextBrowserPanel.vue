@@ -119,6 +119,7 @@ const decodeChart = ref<HTMLElement>()
 const ttftChart = ref<HTMLElement>()
 let decodeInst: any = null
 let ttftInst: any = null
+let chartRO: ResizeObserver | null = null
 
 /** True when the selected run covers more than one scenario, in which case the
  *  tables gain a 场景 column — len+rep no longer identify a row on their own. */
@@ -224,7 +225,7 @@ function getLenAverages(
   return out
 }
 
-function renderCharts() {
+function renderCharts(retried = false) {
   if (!props.run || !decodeChart.value || !ttftChart.value) return
 
   const byLen = getLenAverages(props.run)
@@ -234,17 +235,36 @@ function renderCharts() {
   // Initialize/reuse chart instances. Re-initializing an already-bound
   // dom produces a dead canvas, and initializing mid view-transition
   // bakes in a wrong size — reuse the instance and resize instead.
-  import('echarts').then((echarts) => {
-    if (!decodeChart.value || !ttftChart.value) return
-    if (!decodeInst || decodeInst.isDisposed?.()) decodeInst = echarts.init(decodeChart.value)
-    if (!ttftInst || ttftInst.isDisposed?.()) ttftInst = echarts.init(ttftChart.value)
-    decodeInst.setOption(decodeOption, true)
-    ttftInst.setOption(ttftOption, true)
-    nextTick(() => {
-      decodeInst?.resize()
-      ttftInst?.resize()
+  import('echarts')
+    .then((echarts) => {
+      if (!decodeChart.value || !ttftChart.value) return
+      if (!decodeInst || decodeInst.isDisposed?.()) decodeInst = echarts.init(decodeChart.value)
+      if (!ttftInst || ttftInst.isDisposed?.()) ttftInst = echarts.init(ttftChart.value)
+      decodeInst.setOption(decodeOption, true)
+      ttftInst.setOption(ttftOption, true)
+      nextTick(() => {
+        decodeInst?.resize()
+        ttftInst?.resize()
+      })
+      // The boxes can gain their layout after this tick (view hidden during
+      // a transition, background tab, late CSS): echarts.init on a
+      // zero-sized dom warns and leaves a dead canvas, so resize whenever
+      // the container actually gets a size instead of trusting one tick.
+      if (!chartRO) {
+        chartRO = new ResizeObserver(() => {
+          if (decodeInst && !decodeInst.isDisposed?.()) decodeInst.resize()
+          if (ttftInst && !ttftInst.isDisposed?.()) ttftInst.resize()
+        })
+        chartRO.observe(decodeChart.value)
+        chartRO.observe(ttftChart.value)
+      }
     })
-  })
+    .catch(() => {
+      // A failed dynamic import (stale module graph after an HMR reload,
+      // transient dev-server hiccup) must not leave the boxes empty for the
+      // whole session: retry once instead of dying silently.
+      if (!retried) setTimeout(() => renderCharts(true), 500)
+    })
 }
 
 watch(
@@ -281,6 +301,8 @@ onMounted(() => {
 
 onUnmounted(() => {
   window.removeEventListener('tp-theme-change', onThemeChange)
+  chartRO?.disconnect()
+  chartRO = null
   decodeInst?.dispose?.()
   ttftInst?.dispose?.()
   decodeInst = null

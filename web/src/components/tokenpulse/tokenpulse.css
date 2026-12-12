@@ -1096,17 +1096,13 @@ bold label */
   letter-spacing: 0.08em;
   color: var(--dim);
   padding: 9px 12px;
-  text-align: right;
+  /* Headers follow the column's align (all columns are center) — no
+     right/left override, so header text sits over its centered values. */
+  text-align: center;
   white-space: nowrap;
   border-bottom: 1px solid var(--line2);
 }
 
-.live-table .el-table__header-wrapper th:first-child,
-.detail-table .el-table__header-wrapper th:first-child,
-.err-table .el-table__header-wrapper th:first-child,
-.cmp-table .el-table__header-wrapper th:first-child {
-  text-align: left;
-}
 
 .live-table .el-table__body-wrapper td,
 .detail-table .el-table__body-wrapper td,
@@ -1131,10 +1127,10 @@ bold label */
   padding: 0 2px;
 }
 
-/* 「平均值」label spans the first two columns: let it overflow the narrow
-   上下文 cell onto the empty 轮次 cell (footer band is uniform). */
+/* 「平均值」label centers under 上下文 like every other footer cell;
+   overflow visible lets it spill onto the empty 轮次 cell if narrow. */
 .live-table .el-table__footer-wrapper td:first-child .cell {
-  text-align: left;
+  text-align: center;
   overflow: visible;
   white-space: nowrap;
 }
@@ -1146,11 +1142,56 @@ bold label */
   transition: background 0.12s;
 }
 
-.live-table .el-table__body-wrapper tr:hover,
 .detail-table .el-table__body-wrapper tr:hover,
 .err-table .el-table__body-wrapper tr:hover,
 .cmp-table .el-table__body-wrapper tr:hover {
   background: color-mix(in srgb, var(--cyan) 4.5%, transparent);
+}
+
+/* Pinned cells get explicit opaque backgrounds instead of EP's
+   `background: inherit`, which picks up whatever the row paints and is
+   fragile with striped / hover rows (ghosting of the scrolled-under
+   content). Order matters: striped below hover so hover wins there. */
+.el-table.live-table td.el-table-fixed-column--left {
+  background-color: var(--el-fill-color-blank);
+}
+/* --striped is translucent (rgba …, 0.4); layer it over the opaque row
+   background so the pinned cell composites to exactly the row color. */
+.el-table.live-table .el-table__body-wrapper tr.el-table__row--striped td.el-table-fixed-column--left {
+  background: linear-gradient(var(--striped), var(--striped)), var(--el-fill-color-blank);
+}
+
+/* EP only reveals the table's horizontal scrollbar on mousemove over the
+   body — easy to miss, and the wheel never scrolls sideways on its own.
+   When the table is actually overflowing (scrollable-x), keep the bar
+   always visible; !important beats v-show's inline display:none. */
+.live-table.el-table--scrollable-x .el-scrollbar__bar.is-horizontal,
+.err-table.el-table--scrollable-x .el-scrollbar__bar.is-horizontal {
+  display: block !important;
+}
+
+/* Fixed columns must paint above the scrolled ones. EP ties the header
+   th z-index (our global rule sets 2 on every th), so the later sibling
+   in DOM order — a scrolled header cell — would cover the pinned one. */
+/* (0,3,2) beats EP's own fixed-column rule (0,2,2) whose z-index ties
+   with the global th z-index: 2. */
+.live-table .el-table__header-wrapper tr th.el-table-fixed-column--left,
+.live-table .el-table__body-wrapper tr td.el-table-fixed-column--left,
+.live-table .el-table__footer-wrapper tr td.el-table-fixed-column--left,
+.live-table .el-table__header-wrapper tr th.el-table-fixed-column--right,
+.live-table .el-table__body-wrapper tr td.el-table-fixed-column--right,
+.live-table .el-table__footer-wrapper tr td.el-table-fixed-column--right {
+  z-index: 4;
+}
+
+/* The table's outer frame is EP's border-mode pseudo elements (z-index 3);
+   the pinned cells (z-index 4) would cover the left edge line once the
+   table scrolls. Keep the frame above the pinned cells. */
+.live-table::before,
+.live-table::after,
+.live-table .el-table__inner-wrapper::before,
+.live-table .el-table__inner-wrapper::after {
+  z-index: 5;
 }
 
 .live-table .el-table__body-wrapper tr.clickable,
@@ -2270,12 +2311,6 @@ table.pivot tr.avg td {
   gap: 8px;
   margin-bottom: 10px;
   font-size: 13px;
-}
-
-/* Field-group rhythm: 6px label->field,
-12px field->next label */
-.annot-card .el-input + .meta-l {
-  margin-top: 12px;
 }
 
 .model-search {

@@ -143,6 +143,13 @@ body {
   background: color-mix(in srgb, var(--cyan) 4.5%, transparent) !important;
 }
 
+/* live-table pins its left columns: a translucent row-hover background
+   would let the scrolled-under content show through the pinned cells,
+   so paint the same tint composited over the opaque row background. */
+.el-table.live-table .el-table__row:hover > td.el-table__cell {
+  background: color-mix(in srgb, var(--cyan) 4.5%, var(--el-fill-color-blank)) !important;
+}
+
 .el-table__row--striped td.el-table__cell {
   background: var(--striped);
 }

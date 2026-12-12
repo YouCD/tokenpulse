@@ -1,5 +1,5 @@
 <template>
-  <div class="points-tables">
+  <div class="points-tables" @wheel="onWheel">
     <el-table
       :data="rows"
       stripe
@@ -9,12 +9,12 @@
       :class="tableClass"
       @row-click="(r: Row) => emit('row-click', r)"
     >
-      <el-table-column v-if="showScenarioColumn" label="场景" width="64" align="center">
+      <el-table-column v-if="showScenarioColumn" label="场景" width="64" align="center" fixed>
         <template #default="{ row }">
           <span class="mono">{{ scenarioShort(row.scenario) }}</span>
         </template>
       </el-table-column>
-      <el-table-column prop="len" label="上下文" min-width="78" align="center">
+      <el-table-column prop="len" label="上下文" width="65" align="center" fixed>
         <template #default="{ row }">
           <span class="ctx-cell">
             <span class="mono" :title="calibTip(row)" :style="row.calibCpt ? 'cursor: help' : ''">
@@ -43,7 +43,7 @@
           </span>
         </template>
       </el-table-column>
-      <el-table-column prop="rep" label="轮次" min-width="40" align="center">
+      <el-table-column prop="rep" label="轮次" width="40" align="center">
         <template #header>
           <el-tooltip placement="top" :show-after="120">
             <template #content>
@@ -59,7 +59,7 @@
           <span class="mono">{{ roundCount(row) }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="Prompt tok" min-width="80" align="center">
+      <el-table-column label="Prompt tok" width="80" align="center">
         <template #default="{ row }">
           <span class="mono">{{ formatInt(row.promptTokens) }}</span>
         </template>
@@ -68,7 +68,7 @@
            TTFT + 速度（净口径主值，扣 RTT，毛值收悬浮）；Decode 组 =
            净速（空窗校正，带 * 标）/ 均速（原始窗口）/ 净耗时 / 总耗时。 -->
       <el-table-column label="Prefill" align="center">
-        <el-table-column label="TTFT" min-width="84" align="center">
+        <el-table-column label="TTFT" width="84" align="center">
           <template #header>
             <span class="th-dot" style="background: var(--amber)"></span>TTFT(s)
           </template>
@@ -77,7 +77,7 @@
             <span v-else class="faint">—</span>
           </template>
         </el-table-column>
-        <el-table-column min-width="90" align="center">
+        <el-table-column width="90" align="center">
           <template #header>
             <el-tooltip
               placement="top"
@@ -97,7 +97,7 @@
             <span v-else class="faint">—</span>
           </template>
         </el-table-column>
-        <el-table-column min-width="90" align="center">
+        <el-table-column width="90" align="center">
           <template #header>
             <el-tooltip
               placement="top"
@@ -117,7 +117,7 @@
         </el-table-column>
       </el-table-column>
       <el-table-column label="Decode" align="center">
-        <el-table-column min-width="90" align="center">
+        <el-table-column width="90" align="center">
           <template #header>
             <el-tooltip
               placement="top"
@@ -135,7 +135,7 @@
             <span v-else class="faint">—</span>
           </template>
         </el-table-column>
-        <el-table-column min-width="90" align="center">
+        <el-table-column width="90" align="center">
           <template #header>
             <el-tooltip
               placement="top"
@@ -149,7 +149,7 @@
             <span v-else class="faint">—</span>
           </template>
         </el-table-column>
-        <el-table-column min-width="80" align="center">
+        <el-table-column width="80" align="center">
           <template #header>
             <el-tooltip placement="top" content="Decode 净耗时 = 输出 tokens ÷ Decode 净速（校正窗口）">
               净耗时(s)
@@ -162,7 +162,7 @@
             <span v-else class="faint">—</span>
           </template>
         </el-table-column>
-        <el-table-column min-width="80" align="center">
+        <el-table-column width="80" align="center">
           <template #header>
             <el-tooltip
               placement="top"
@@ -177,7 +177,7 @@
           </template>
         </el-table-column>
       </el-table-column>
-      <el-table-column label="输出tok" min-width="80" align="center">
+      <el-table-column label="输出tok" width="80" align="center">
         <template #header>
           <span class="th-dot" style="background: var(--cyan)"></span>输出tok
         </template>
@@ -186,7 +186,7 @@
           <span v-else class="faint">—</span>
         </template>
       </el-table-column>
-      <el-table-column label="状态" min-width="70" align="center">
+      <el-table-column label="状态" width="70" align="center">
         <template #default="{ row }">
           <div class="st-cell">
             <span class="st-dot" :class="row.ok ? 'st-ok' : 'st-err'"></span>
@@ -249,7 +249,7 @@
             <span class="mono">{{ roundCount(row) }}</span>
           </template>
         </el-table-column>
-        <el-table-column prop="err" label="错误信息" />
+        <el-table-column prop="err" label="错误信息" align="center" />
         <el-table-column v-if="recheckEnabled" label="" width="52" align="center">
           <template #default="{ row }">
             <el-tooltip
@@ -312,6 +312,20 @@ const emit = defineEmits<{
   'row-click': [Row]
   'recheck-tier': [payload: { run_id: string; scenario: string; ctx: number }]
 }>()
+
+// 横向滚轮支持：浏览器滚轮只映射纵向，EP 的横向滚动条默认悬停才显示；
+// 表格溢出时把 deltaY 并入 scrollLeft（到头后不拦截，让页面继续滚）。
+const onWheel = (e: WheelEvent) => {
+  const wrap = (e.currentTarget as HTMLElement).querySelector('.el-scrollbar__wrap')
+  if (!wrap) return
+  const max = wrap.scrollWidth - wrap.clientWidth
+  if (max <= 0) return
+  const next = Math.min(max, Math.max(0, wrap.scrollLeft + e.deltaY))
+  if (next !== wrap.scrollLeft) {
+    e.preventDefault()
+    wrap.scrollLeft = next
+  }
+}
 
 // 平均值脚注：只对成功行求均（失败行的 0 值不进分母），数组顺序逐格镜像
 // 可见叶子列：[场景?] 上下文/轮次/Prompt tok/TTFT/速度/未缓存/净速/均速/

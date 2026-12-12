@@ -8,7 +8,7 @@
           <div class="p-title">数据组标注 — 备注</div>
         </div>
         <span class="spacer"></span>
-        <span class="dim" style="font-size: 11px">修改即时生效 · 本地标注</span>
+        <span class="dim" style="font-size: 11px">只读展示 · 标注请在结果页详情修改</span>
       </div>
     </template>
     <div class="annot-grid">
@@ -22,18 +22,23 @@
           <span class="pv-dot" :style="{ background: run.color }"></span>
           <b>{{ run.name }}</b>
         </div>
-        <div class="meta-l">模型 ID</div>
-        <el-input v-model="run.modelId" size="small" />
-        <div class="meta-l">备注</div>
-        <el-input v-model="run.note" type="textarea" :rows="3" placeholder="硬件 / 量化 / 结论…" />
+        <div class="annot-row">
+          <span class="meta-l">模型 ID</span>
+          <span class="annot-val mono">{{ run.modelId || '—' }}</span>
+        </div>
+        <div class="annot-row">
+          <span class="meta-l">备注</span>
+          <span class="annot-val annot-note">{{ run.note || '—' }}</span>
+        </div>
       </div>
     </div>
   </el-card>
 </template>
 
 <script setup lang="ts">
-// Annotations panel: one editable card per compared run. v-model writes go
-// straight onto the run objects; the store's runs watcher persists them.
+// Annotations panel: read-only mirror per compared run. 模型 ID / 备注 的唯一
+// 写入路径在结果页 RunDetailPanel（@change → PUT /api/runs/:id/annotate）；
+// 对比实验室只展示，避免第二条写入路径把两处编辑语义搅在一起。
 import { Notebook } from '@element-plus/icons-vue'
 import type { Run } from '../store'
 
@@ -49,5 +54,34 @@ const props = defineProps<{
 :deep(.el-card__header) {
   padding-left: 16px;
   padding-right: 16px;
+}
+
+/* 字段行：标签左、值右，同一行；备注值保留换行。 */
+.annot-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.annot-row + .annot-row {
+  margin-top: 10px;
+}
+
+.annot-row .meta-l {
+  flex-shrink: 0;
+}
+
+.annot-val {
+  font-size: 12.5px;
+  line-height: 1.5;
+  word-break: break-all;
+  text-align: right;
+  min-width: 0;
+}
+
+.annot-note {
+  white-space: pre-wrap;
+  color: var(--dim);
 }
 </style>

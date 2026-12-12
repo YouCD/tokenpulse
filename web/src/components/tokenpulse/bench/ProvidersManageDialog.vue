@@ -82,14 +82,14 @@
              config panel's model select, so entries stay non-clickable. -->
         <div v-if="provider.models.length" class="model-toggle-row">
           <el-button size="small" text @click="toggleModels(provider.id)">
-            <el-icon class="mt-arrow" :class="{ 'is-open': !collapsedModels[provider.id] }">
+            <el-icon class="mt-arrow" :class="{ 'is-open': !modelsCollapsed(provider.id) }">
               <ArrowRight />
             </el-icon>
-            {{ collapsedModels[provider.id] ? '查看模型列表' : '收起模型列表' }}
+            {{ modelsCollapsed(provider.id) ? '查看模型列表' : '收起模型列表' }}
           </el-button>
         </div>
 
-        <template v-if="provider.models.length && !collapsedModels[provider.id]">
+        <template v-if="provider.models.length && !modelsCollapsed(provider.id)">
           <div class="model-search">
             <el-input
               v-model="modelQuery[provider.id]"
@@ -158,12 +158,15 @@ function filteredModels(provider: { id: string; models: string[] }): string[] {
 }
 
 // Model lists start collapsed (the dialog is for CRUD; the ids are a quick
-// look, not the main content). Keyed by provider id; a provider that never
-// loaded models has no entry, which reads as "not collapsed" but renders
-// nothing anyway.
+// look, not the main content). The map stores explicit user overrides only:
+// a missing entry means the default (collapsed), so providers loaded after
+// the dialog opened collapse too.
 const collapsedModels = reactive<Record<string, boolean>>({})
+function modelsCollapsed(id: string): boolean {
+  return collapsedModels[id] !== false
+}
 function toggleModels(id: string) {
-  collapsedModels[id] = !collapsedModels[id]
+  collapsedModels[id] = !modelsCollapsed(id)
 }
 </script>
 
