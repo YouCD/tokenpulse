@@ -19,6 +19,8 @@ export interface LiveRunDeps {
    *  Implemented by useLiveRun (backfills via `hydrate`, resets the chart
    *  timeline, re-subscribes to SSE). */
   reattachRunning: (running: Run, hydrate: (id: string) => Promise<void>) => Promise<void>
+  /** Puts the monitor into test state for a hidden re-measure run. */
+  attachRecheck?: (runId: string) => Promise<void>
 }
 
 export function useRunsData(deps: LiveRunDeps) {
@@ -319,9 +321,9 @@ export function useRunsData(deps: LiveRunDeps) {
   // backend to scale deviating tiers' filler and start a fresh run.
   function recheckRun(runId: string) {
     ElMessageBox.confirm(
-      '将按该 run 实测偏差校正填充字符并新建一次测速（原 run 保留，校正因子随新 run 留痕）。偏差 ≤5% 的 run 会被拒绝。',
+      '将按该 run 实测偏差校正填充字符并新建一次测速；结束后结果就地并入原 run 的档位行（旧读数存档 point_revisions），重测 run 不进列表。偏差 ≤5% 的 run 会被拒绝。',
       '校正重测',
-      { confirmButtonText: '新建测速', cancelButtonText: '取消', type: 'info' },
+      { confirmButtonText: '开始重测', cancelButtonText: '取消', type: 'info' },
     )
       .then(async () => {
         try {
@@ -329,6 +331,7 @@ export function useRunsData(deps: LiveRunDeps) {
           const data = await res.json()
           if (!res.ok) throw new Error(data?.error || `recheck ${res.status}`)
           ElMessage.success(`校正重测 run 已创建：${data.run_id}`)
+          void deps.attachRecheck?.(data.run_id)
           void loadRunsFromBackend()
         } catch (e) {
           ElMessage.error(e instanceof Error ? e.message : '校正重测启动失败')
@@ -343,9 +346,9 @@ export function useRunsData(deps: LiveRunDeps) {
   // entry point that gives them a retry path (with the overflow rescale).
   function recheckTier(runId: string, scenario: string, ctx: number) {
     ElMessageBox.confirm(
-      `将新建一次单档测速重测 ${scenario} / ${ctx} 档（原 run 保留；台账已含本轮观测，重测按完整上下文收敛）。`,
+      `将新建一次单档测速重测 ${scenario} / ${ctx} 档；结束后结果就地并入原 run 该档行（旧读数存档 point_revisions），重测 run 不进列表。台账已含本轮观测，重测按完整上下文收敛。`,
       '重测此档',
-      { confirmButtonText: '新建测速', cancelButtonText: '取消', type: 'info' },
+      { confirmButtonText: '开始重测', cancelButtonText: '取消', type: 'info' },
     )
       .then(async () => {
         try {
@@ -357,6 +360,7 @@ export function useRunsData(deps: LiveRunDeps) {
           const data = await res.json()
           if (!res.ok) throw new Error(data?.error || `recheck-tier ${res.status}`)
           ElMessage.success(`单档重测 run 已创建：${data.run_id}`)
+          void deps.attachRecheck?.(data.run_id)
           void loadRunsFromBackend()
         } catch (e) {
           ElMessage.error(e instanceof Error ? e.message : '单档重测启动失败')
@@ -369,9 +373,9 @@ export function useRunsData(deps: LiveRunDeps) {
   // failed tiers of the source run (backend refuses mixed-scenario failures).
   function recheckFailed(runId: string) {
     ElMessageBox.confirm(
-      '将新建一次 run 重测该组全部失败档位（原 run 保留；台账已含本轮观测，重测按完整上下文收敛）。',
+      '将新建一次 run 重测该组全部失败档位；结束后结果就地并入原 run 对应档位行（旧读数存档 point_revisions），重测 run 不进列表。台账已含本轮观测，重测按完整上下文收敛。',
       '重测失败档',
-      { confirmButtonText: '新建测速', cancelButtonText: '取消', type: 'info' },
+      { confirmButtonText: '开始重测', cancelButtonText: '取消', type: 'info' },
     )
       .then(async () => {
         try {
@@ -379,6 +383,7 @@ export function useRunsData(deps: LiveRunDeps) {
           const data = await res.json()
           if (!res.ok) throw new Error(data?.error || `recheck-failed ${res.status}`)
           ElMessage.success(`失败档重测 run 已创建：${data.run_id}`)
+          void deps.attachRecheck?.(data.run_id)
           void loadRunsFromBackend()
         } catch (e) {
           ElMessage.error(e instanceof Error ? e.message : '失败档重测启动失败')

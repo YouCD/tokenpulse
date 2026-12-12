@@ -2476,11 +2476,14 @@ table.pivot tr.avg td {
 
 /* 上下文列：长度数字 + 偏档徽标。偏档描述的是本行的档位标签（实测 prompt
    偏离档位），与长度同列才读得通；状态列只留解码/输出类守卫。 */
+/* 上下文单元格：多行堆叠——长度一行，档位标签（偏档/偏短）各自另起一行，
+   行窄时不再把标签挤到长度后面截断。 */
 .ctx-cell {
   display: inline-flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: 2px;
 }
 
 /* 场景时间线行：每个场景一个 nowrap 芯片，换行不拆芯片。 */

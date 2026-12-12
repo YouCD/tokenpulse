@@ -213,7 +213,10 @@ const {
 // run-list refresh on finished/stopped; the cycle is broken by wiring the two
 // callbacks after construction.
 const liveRun = useLiveRun()
-const runsData = useRunsData({ reattachRunning: liveRun.reattachRunning })
+const runsData = useRunsData({
+  reattachRunning: liveRun.reattachRunning,
+  attachRecheck: liveRun.attachRecheck,
+})
 liveRun.setOnRunSettled(() => runsData.loadRunsFromBackend())
 const { handleProviderSave, editProvider, delProvider, loadModels } = useProviders()
 const { exportRun, deleteRun, bulkDelete, recheckRun, recheckTier: recheckTierApi, recheckFailed } = runsData

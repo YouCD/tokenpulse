@@ -72,264 +72,16 @@
       </div>
     </div>
 
-    <!-- Detailed Table -->
     <div class="table-scroll">
-      <el-table
-        :data="selectedRows"
-        stripe
-        size="small"
-        show-summary
-        :summary-method="summarizeDetail"
-        class="detail-table"
-        @row-click="handleRowClick"
-      >
-        <el-table-column
-          v-if="multiScenario && !scenarioFilter"
-          label="场景"
-          width="64"
-          align="center"
-        >
-          <template #default="{ row }">
-            <span class="mono">{{ scenarioShort(row.scenario) }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column prop="len" label="上下文" width="95">
-          <template #default="{ row }">
-            <span class="ctx-cell">
-              <span class="mono" :title="calibTip(row)" :style="row.calibCpt ? 'cursor: help' : ''">
-                {{ formatLength(row.len) }}
-              </span>
-              <!-- 偏档徽标挂在上下文列：它描述的是本行的档位标签，与长度同列
-                   才读得通；状态列只留解码/输出类守卫。 -->
-              <el-tooltip v-if="ctxDevAnomaly(row)" placement="top" :show-after="120">
-                <template #content>
-                  <div style="max-width: 260px; line-height: 1.5">
-                    <b>{{ ctxDevAnomaly(row)?.label }}</b>
-                    <div>{{ ctxDevAnomaly(row)?.message }}</div>
-                  </div>
-                </template>
-                <el-tag size="small" type="warning" effect="dark" class="ctx-dev-tag">偏档</el-tag>
-              </el-tooltip>
-            </span>
-          </template>
-        </el-table-column>
-        <el-table-column prop="rep" label="轮次" width="80">
-          <template #default="{ row }">
-            <span class="mono">{{ roundCount(row) }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="Prompt tok" width="110">
-          <template #default="{ row }">
-            <span class="mono">{{ formatInt(row.promptTokens) }}</span>
-          </template>
-        </el-table-column>
-        <!-- Prefill/Decode 分组与 RecordsPanel 同款（LLM-SPEED 明细表列结构）：
-             Prefill 组 = TTFT + 速度（净口径主值）；Decode 组 = 净速（空窗
-             校正，带 * 标）/ 均速 / 净耗时 / 总耗时。 -->
-        <el-table-column label="Prefill" align="center">
-          <el-table-column label="TTFT" width="90">
-            <template #header>
-              <span class="th-dot" style="background: var(--amber)"></span>TTFT(s)
-            </template>
-            <template #default="{ row }">
-              <span style="color: var(--amber)">{{ formatDuration(row.ttft) }}</span>
-            </template>
-          </el-table-column>
-          <el-table-column width="100" align="center">
-            <template #header>
-              <el-tooltip
-                placement="top"
-                content="净口径主值：prompt tokens ÷ (TTFT − RTT)，RTT 扣减封顶为 TTFT 一半；毛口径（不扣 RTT）见单元格悬浮"
-              >
-                <!-- 单根元素：el-tooltip 触发器经 ElOnlyChild 只保留一个元素子节点，
-                     点+文本双根节点会丢文本（截图事故） -->
-                <span class="th-head"
-                  ><span class="th-dot" style="background: var(--magenta)"></span>速度(tok/s)</span
-                >
-              </el-tooltip>
-            </template>
-            <template #default="{ row }">
-              <span
-                style="color: var(--magenta); cursor: help"
-                :title="preCaliberTip(row)"
-                >{{ formatTps(row.pfillNetTps || row.pfillTps) }}</span
-              >
-            </template>
-          </el-table-column>
-          <el-table-column min-width="90" align="center">
-            <template #header>
-              <el-tooltip
-                placement="top"
-                content="未缓存 prefill：扣除网关上报的缓存命中后的净口径 prefill 速率；网关未上报缓存信息时显示 —"
-              >
-                <span class="th-head"
-                  ><span class="th-dot" style="background: var(--cyan)"></span>未缓存(tok/s)</span
-                >
-              </el-tooltip>
-            </template>
-            <template #default="{ row }">
-              <span
-                v-if="row.pfillUncachedTps"
-                style="color: var(--cyan); cursor: help"
-                :title="`网关上报缓存命中 ${row.cacheHit || 0} tok`"
-                >{{ formatTps(row.pfillUncachedTps) }}</span
-              >
-              <span v-else class="faint">—</span>
-            </template>
-          </el-table-column>
-        </el-table-column>
-        <el-table-column label="Decode" align="center">
-          <el-table-column width="100" align="center">
-            <template #header>
-              <el-tooltip
-                placement="top"
-                content="净口径：completion tokens ÷ 空窗校正窗口（相邻内容块间隔 >1s 的部分逐段封顶，剔除传输/调度停滞拖尾）；发生校正时带 * 标，毛值见悬浮"
-              >
-                <span class="th-head"
-                  ><span class="th-dot" style="background: var(--green)"></span>净速(tok/s)</span
-                >
-              </el-tooltip>
-            </template>
-            <template #default="{ row }">
-              <span
-                style="color: var(--green); cursor: help"
-                :title="decNetTip(row)"
-                >{{ formatTps(row.decTpsAdj || row.decTps) }}{{ row.gapCorrected ? '*' : '' }}</span
-              >
-            </template>
-          </el-table-column>
-          <el-table-column width="100" align="center">
-            <template #header>
-              <el-tooltip
-                placement="top"
-                content="均口径：Σ输出 tokens ÷ Σ各请求 decode 窗口（末 token − 首 token），窗口含网络传输/调度停滞（原始口径）"
-              >
-                <span class="th-head"
-                  ><span class="th-dot" style="background: var(--green)"></span>均速(tok/s)</span
-                >
-              </el-tooltip>
-            </template>
-            <template #default="{ row }">
-              <span style="color: var(--green)">{{ formatTps(row.decTps) }}</span>
-            </template>
-          </el-table-column>
-          <el-table-column width="90" align="center">
-            <template #header>
-              <el-tooltip placement="top" content="Decode 净耗时 = 输出 tokens ÷ Decode 净速（校正窗口）">
-                净耗时(s)
-              </el-tooltip>
-            </template>
-            <template #default="{ row }">
-              <span v-if="row.netTime">
-                {{ formatDuration(row.netTime) }}{{ row.gapCorrected ? '*' : '' }}
-              </span>
-              <span v-else class="faint">—</span>
-            </template>
-          </el-table-column>
-          <el-table-column width="90" align="center">
-            <template #header>
-              <el-tooltip
-                placement="top"
-                content="Decode 总耗时 = Σ各请求 decode 窗口（原始口径，含停滞）；conc=1 时 = 输出 tokens ÷ 均速"
-              >
-                总耗时(s)
-              </el-tooltip>
-            </template>
-            <template #default="{ row }">
-              <span v-if="row.decTime">{{ formatDuration(row.decTime) }}</span>
-              <span v-else class="faint">—</span>
-            </template>
-          </el-table-column>
-        </el-table-column>
-        <el-table-column label="输出tok" width="80">
-          <template #header>
-            <span class="th-dot" style="background: var(--cyan)"></span>输出tok
-          </template>
-          <template #default="{ row }">
-            <span style="color: var(--cyan)">{{ formatInt(row.out) }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="状态" width="96">
-          <template #default="{ row }">
-            <div class="st-cell">
-              <span class="st-dot" :class="row.ok ? 'st-ok' : 'st-err'"></span>
-              <AnomalyTags :anomalies="statusAnomalies(row)" />
-              <el-tooltip v-if="row.ok && row.stallMs > 0" placement="top" :content="stallTip(row)">
-                <span class="stall-badge">⚠停滞 {{ formatDuration(row.stallMs) }}</span>
-              </el-tooltip>
-              <!-- 重测入口：run 内只标记不自动重测；带上下文标记的成功行
-                   在此给 ↻（失败行在下方失败表给）。 -->
-              <el-tooltip
-                v-if="recheckEnabled && row.ok && ctxMarked(row)"
-                placement="top"
-                content="重测此档（新建单档 run；run 结束后台账已含本轮观测，重测即按完整上下文收敛）"
-              >
-                <el-button
-                  size="small"
-                  class="recheck-btn"
-                  @click.stop="$emit('recheck-tier', { run_id: props.run.id, scenario: row.scenario, ctx: row.len })"
-                >
-                  <el-icon><RefreshRight /></el-icon>
-                </el-button>
-              </el-tooltip>
-            </div>
-          </template>
-        </el-table-column>
-      </el-table>
-    </div>
-
-    <!-- Error Rows -->
-    <div v-if="props.run.rows.some((r) => !r.ok)" class="err-rows">
-      <div class="p-head" style="margin-top: 14px">
-        <el-icon style="color: var(--err)"><Warning /></el-icon>
-        <div class="p-title" style="font-size: 13px">失败记录</div>
-        <span class="spacer"></span>
-        <span class="dim" style="font-size: 10.5px">点击查看完整错误信息</span>
-      </div>
-      <el-table
-        :data="props.run.rows.filter((r) => !r.ok)"
-        stripe
-        size="small"
-        class="err-table"
-        @row-click="handleRowClick"
-      >
-        <el-table-column
-          v-if="multiScenario && !scenarioFilter"
-          label="场景"
-          width="64"
-          align="center"
-        >
-          <template #default="{ row }">
-            <span class="mono">{{ scenarioShort(row.scenario) }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column prop="len" label="上下文" width="75">
-          <template #default="{ row }">
-            <span class="mono" :title="calibTip(row)" :style="row.calibCpt ? 'cursor: help' : ''">
-              {{ formatLength(row.len) }}
-            </span>
-          </template>
-        </el-table-column>
-        <el-table-column prop="rep" label="轮次" width="80">
-          <template #default="{ row }">
-            <span class="mono">{{ roundCount(row) }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column prop="err" label="错误信息" />
-        <el-table-column v-if="recheckEnabled" label="" width="52" align="center">
-          <template #default="{ row }">
-            <el-tooltip content="重测此档（新建单档 run；run 结束后台账已含本轮观测，重测即按完整上下文收敛）" placement="top">
-              <el-button
-                size="small"
-                class="recheck-btn"
-                @click.stop="$emit('recheck-tier', { run_id: props.run.id, scenario: row.scenario, ctx: row.len })"
-              >
-                <el-icon><RefreshRight /></el-icon>
-              </el-button>
-            </el-tooltip>
-          </template>
-        </el-table-column>
-      </el-table>
+      <PointsTables
+        :rows="selectedRows"
+        :error-rows="props.run.rows.filter((r: Row) => !r.ok)"
+        :run-id="props.run.id"
+        :recheck-enabled="recheckEnabled"
+        :show-scenario-column="multiScenario && !scenarioFilter"
+        @recheck-tier="(p) => $emit('recheck-tier', p)"
+        @row-click="(r) => handleRowClick(r)"
+      />
     </div>
   </el-card>
 </template>
@@ -339,20 +91,12 @@
 // panels, and the detail / error tables. Owns the scenarioFilter state; the
 // length tab lives in the shared UI state (props.ui.lengthTab).
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
-import { TrendCharts, Warning, RefreshRight } from '@element-plus/icons-vue'
-import {
-  formatDuration,
-  formatInt,
-  formatLength,
-  formatTps,
-  scenarioShort,
-} from '../format'
-import { calibTip, decNetTip, preCaliberTip, stallTip } from '../caliberTips'
+import { TrendCharts } from '@element-plus/icons-vue'
+import { formatLength, formatTps, scenarioShort } from '../format'
 import { runAvg, type RunAvg } from '../avg'
-import AnomalyTags from '../common/AnomalyTags.vue'
 import type { Run } from '../store'
 import type { BenchRow as Row } from '../api'
-import { ctxDevAnomaly, ctxMarked, roundCount, statusAnomalies } from '../api'
+import PointsTables from '../common/PointsTables.vue'
 import { buildTtftOption, buildDecodeOption, type LenAvg } from './chartOptions'
 
 const props = defineProps<{
@@ -463,31 +207,6 @@ function getLenAvgScoped(run: Run, len: number): any {
 function handleRowClick(row: Row) {
   // Emit event to show drawer with request details
   console.log('Row clicked:', row)
-}
-
-// Summary footer for the detail table (平均值)
-function summarizeDetail(): string[] {
-  const rows = selectedRows.value
-  const n = rows.length
-  const avg = (pick: (r: Row) => number) => (n ? rows.reduce((s, r) => s + pick(r), 0) / n : 0)
-  const dash = '—'
-  return [
-    // Mirrors the template's conditional 场景 column (hidden once a single
-    // scenario is picked); el-table zips this onto the visible columns, so a
-    // mismatch shifts every later cell left by one.
-    ...(multiScenario.value && !scenarioFilter.value ? [''] : []),
-    '平均值',
-    '',
-    '',
-    n ? formatDuration(avg((r) => r.ttft)) : dash,
-    n ? formatTps(avg((r) => r.pfillNetTps || r.pfillTps)) : dash,
-    n ? formatTps(avg((r) => r.decTpsAdj || r.decTps)) : dash,
-    n ? formatTps(avg((r) => r.decTps)) : dash,
-    n ? formatDuration(avg((r) => r.netTime)) : dash,
-    n ? formatDuration(avg((r) => r.decTime || r.dec)) : dash,
-    n ? formatInt(avg((r) => r.out)) : dash,
-    '',
-  ]
 }
 
 function getLenAverages(

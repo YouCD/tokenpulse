@@ -29,19 +29,46 @@ func TierChars(pairs [][2]float64, target int) (int, bool) {
 		}
 		return 0, false
 	}
+	// The ledger is append-only: the same build re-observed across runs lands
+	// multiple times with identical (chars, real). Collapse those first (newest
+	// real per char count), else the "two deepest points" can be one build
+	// twice (c2 == c1), the secant silently skips, and the anchor path repeats
+	// the under-scaled build forever.
+	dedup := make([][2]float64, 0, len(pairs))
+	seen := map[float64]int{}
+	for _, p := range pairs {
+		if i, ok := seen[p[0]]; ok {
+			dedup[i][1] = p[1]
+			continue
+		}
+		seen[p[0]] = len(dedup)
+		dedup = append(dedup, p)
+	}
 	// Char-ascending order: the secant lives on the two DEEPEST builds (the
 	// segment bracketing the target depth, where the local density matches it),
 	// and the anchor on the deepest pair alone. Insertion order would pair an
 	// over-cap build with a shallow one and extrapolate across a density step.
-	sorted := make([][2]float64, len(pairs))
-	copy(sorted, pairs)
+	sorted := dedup
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i][0] < sorted[j][0] })
 	if len(sorted) >= 2 {
 		c1, t1 := sorted[len(sorted)-2][0], sorted[len(sorted)-2][1]
 		c2, t2 := sorted[len(sorted)-1][0], sorted[len(sorted)-1][1]
-		if c2 > c1 && c2 > 0 && t2 > 0 {
-			if slope := (t2 - t1) / (c2 - c1); slope > 0 {
-				return ok(c2 + float64(target-int(t2))/slope)
+		if c2 > c1 && c2 > 0 && t1 > 0 && t2 > 0 && t2 != t1 {
+			// Marginal chars-per-token of the bracketing segment, used UNCLAMPED.
+			// The filler corpus is token-dense: adding chars adds tokens at ~1.8-2.2
+			// chars/token, far below either point's average density (3.0-3.7). An
+			// earlier clamp into the average-density range mis-scaled the next build
+			// (real incident: clamped 3.03 → 406627 chars → 110444 tok = 84% of tier;
+			// unclamped marginal 1.77 predicts ≈440379 chars → ≈131072 tok).
+			marginal := (c2 - c1) / (t2 - t1)
+			tgt := float64(target)
+			switch {
+			case tgt >= t1 && tgt <= t2: // bracketed: interpolate from the shallower point
+				return ok(c1 + (tgt-t1)*marginal)
+			case tgt > t2: // deeper than history: extrapolate from the deepest point
+				return ok(c2 + (tgt-t2)*marginal)
+			default: // shallower than history: extrapolate downwards
+				return ok(c1 - (t1-tgt)*marginal)
 			}
 		}
 	}

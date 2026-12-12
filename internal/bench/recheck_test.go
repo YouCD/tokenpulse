@@ -8,16 +8,28 @@ import (
 
 func TestTierCharsSecant(t *testing.T) {
 	// Two pairs from the tier's own builds (the real code/131072 history: a
-	// scaled-down success then an over-cap rejection): the secant slope
-	// carries the composition response.
+	// scaled-down success then an over-cap rejection): the segment slope is
+	// clamped into the pair's density range before interpolating.
 	// Insertion order deliberately not ascending: the secant must live on the
 	// two deepest builds regardless of the order rows arrived in.
 	pairs := [][2]float64{{586899, 194497}, {397405, 106770}}
-	// slope = (194497-106770)/(586899-397405) ≈ 0.46295 tokens/char
-	// next = 586899 + (131072-194497)/slope ≈ 449913
+	// marginal (194497-106770 segment) = 189494/87727 ≈ 2.1600 chars/token,
+	// used unclamped: target bracketed → 397405 + (131072-106770)*2.16 ≈ 449905
 	c, ok := TierChars(pairs, 131072)
-	if !ok || c < 440000 || c > 460000 {
-		t.Fatalf("want secant chars ~449913, got %d ok=%v", c, ok)
+	if !ok || c < 445000 || c > 455000 {
+		t.Fatalf("want bracketed-marginal chars ~449905, got %d ok=%v", c, ok)
+	}
+}
+
+func TestTierCharsBracketedMarginal(t *testing.T) {
+	// Real incident regression: code/131072 history = successful build
+	// (397399 chars → 106767 tok) + over-cap rejection (510968 → 168527 tok).
+	// Segment marginal 113569/61760 ≈ 1.839 chars/token (filler is token-dense,
+	// far below either average density) predicts ≈442110 chars for the 131072
+	// tier; an earlier clamp into the average-density range landed 81% / 84%.
+	c, ok := TierChars([][2]float64{{397399, 106767}, {510968, 168527}}, 131072)
+	if !ok || c < 438000 || c > 446000 {
+		t.Fatalf("want bracketed-marginal chars ~442110, got %d ok=%v", c, ok)
 	}
 }
 
@@ -36,6 +48,17 @@ func TestTierCharsAnchor(t *testing.T) {
 	c, ok = TierChars([][2]float64{{500000, 100000}, {500000, 120000}}, 131072)
 	if !ok || c < 540000 || c > 550000 {
 		t.Fatalf("want anchor chars ~546133, got %d ok=%v", c, ok)
+	}
+}
+
+func TestTierCharsDedup(t *testing.T) {
+	// Append-only ledger repeats the same build across runs; without dedup the
+	// two deepest pairs are one build twice (c2 == c1), the clamped secant
+	// never fires and the anchor path re-lands the under-scaled 0.777 build.
+	pairs := [][2]float64{{397399, 106767}, {510968, 168527}, {510968, 168527}, {397399, 106767}}
+	c, ok := TierChars(pairs, 131072)
+	if !ok || c < 438000 || c > 446000 {
+		t.Fatalf("want deduped bracketed-marginal chars ~442110, got %d ok=%v", c, ok)
 	}
 }
 
@@ -65,8 +88,10 @@ func TestCorrectionsHistoryWins(t *testing.T) {
 	if len(scales) != 0 {
 		t.Fatalf("want no ratio when history predicts chars, got %v", scales)
 	}
-	if c := chars["code:131072"]; c < 440000 || c > 460000 {
-		t.Fatalf("want secant chars ~449913, got %d", c)
+	// Same pairs as TestTierCharsSecant: unclamped segment marginal 2.16 →
+	// bracketed interpolation chars ≈449905.
+	if c := chars["code:131072"]; c < 445000 || c > 455000 {
+		t.Fatalf("want bracketed-marginal chars ~449905, got %d", c)
 	}
 }
 

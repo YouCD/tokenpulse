@@ -87,6 +87,26 @@ export function useLiveRun() {
     onRunSettled = fn
   }
 
+  /** Swap the SSE placeholder for the persisted record WITHOUT losing rows.
+   *  The list object carries rows: [] until hydrateRun's async fetch lands,
+   *  and RecordsPanel's multi-scenario filter drops empty tables outright —
+   *  a bare swap therefore makes the records table vanish at settle (and the
+   *  single-scenario view collapses to a 暂无数据 skeleton). Carrying the
+   *  streamed rows over keeps the panel populated; hydrate overwrites with
+   *  the authoritative rows afterwards. A hidden re-measure run is absent
+   *  from the list: drop the placeholder so records fall back to the source
+   *  run, whose rows carry the merged numbers. */
+  function swapToPersisted(runId: string) {
+    const persisted = store.runs.find((r) => r.id === runId)
+    if (!persisted) {
+      live.value.run = null
+      return
+    }
+    live.value.run = persisted.rows?.length
+      ? persisted
+      : { ...persisted, rows: (live.value.run?.rows || []).slice() }
+  }
+
   // SSE event subscription for backend API
   let eventSubscription: (() => void) | null = null
   // Tracks the last tick's (ctx, req) key so we can restart the live chart
@@ -261,11 +281,9 @@ export function useLiveRun() {
         // Swap the SSE placeholder for the persisted record (real run name /
         // status) once the refreshed list contains it, so the records header
         // stops showing the live 测速运行 placeholder after the end.
-        const persisted = store.runs.find((r) => r.id === runId)
-        // A hidden re-measure run (merged in place) never appears in the list:
-        // drop the placeholder so the records panel falls back to the source
-        // run, whose rows now carry the merged numbers.
-        live.value.run = persisted || null
+        // Hidden re-measure runs are absent from the list: swapToPersisted
+        // drops the placeholder so records fall back to the source run.
+        swapToPersisted(runId)
         ElMessage.info('测速任务已停止')
       },
       onFinished: async () => {
@@ -288,11 +306,12 @@ export function useLiveRun() {
         } catch {
           /* list refresh is best-effort */
         }
-        const persisted = store.runs.find((r) => r.id === runId)
-        // Same as onStopped: a hidden re-measure run never appears in the list,
-        // so drop the placeholder and let the source run (merged in place) speak.
+        // Read the streamed point count BEFORE the swap drops the placeholder.
         const rowCount = live.value.run?.rows.length || 0
-        live.value.run = persisted || null
+        // Same as onStopped: a hidden re-measure run never appears in the list,
+        // so the swap drops the placeholder and lets the source run (merged in
+        // place) speak; the streamed rows carry over until hydrate lands.
+        swapToPersisted(runId)
         if (live.value.firstErr) {
           // Circuit-breaker abort: the run ended early, "完成" would be a lie.
           ElMessage.error('测速任务已中止，结果仅供参考')
@@ -432,6 +451,52 @@ export function useLiveRun() {
     }
   }
 
+  /** Attach live telemetry to a hidden re-measure run. The recheck run never
+   *  appears in the run list (recheck_of filter), so after its POST the UI
+   *  would otherwise show nothing at all: this puts the monitor into test
+   *  state and streams its points. On settle the persisted lookup finds no
+   *  hidden run, live.value.run becomes null, and records fall back to the
+   *  source run — whose rows have just been merged in place by then. */
+  async function attachRecheck(runId: string) {
+    if (live.value.active || liveRunId.value) return
+    try {
+      const res = await fetch(`/api/runs/${runId}`)
+      if (!res.ok) throw new Error(`detail ${res.status}`)
+      const d = await res.json()
+      const cfg = d.config || {}
+      live.value.run = {
+        id: runId,
+        name: '重测运行',
+        color: '',
+        providerName: '实测',
+        providerKind: 'openai',
+        baseUrl: cfg.gateway_url || '',
+        modelId: cfg.models?.[0] || '',
+        backendModelId: cfg.models?.[0] || '',
+        note: '',
+        createdAt: Date.now(),
+        status: 'running',
+        config: {
+          lengths: cfg.contexts || [],
+          scenarios: cfg.scenarios || [],
+          repeats: cfg.repeats || 1,
+          maxTokens: cfg.max_tokens || 0,
+        },
+        rows: [],
+      } as Run
+      live.value.points = []
+      live.value.done = 0
+      live.value.total = (cfg.contexts?.length || 0) * (cfg.repeats || 1)
+      live.value.wallT0 = Date.now()
+      lastTickKey = null
+      store.updateLiveRun({ id: runId })
+      live.value.active = true
+      startEventSubscription(runId)
+    } catch (e) {
+      console.error('attachRecheck failed:', e)
+    }
+  }
+
   // Elapsed-time ticker for the nav chip (500ms is plenty for a seconds readout)
   let loopTimer: number | null = null
   function startLoop() {
@@ -459,6 +524,7 @@ export function useLiveRun() {
     startTest,
     stopTest,
     reattachRunning,
+    attachRecheck,
     startLoop,
     stopLoop,
     stopEventSubscription,

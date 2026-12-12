@@ -17,7 +17,6 @@
           @toggle-compare="$emit('toggle-compare', $event)"
           @export-run="$emit('export-run', $event)"
           @delete-run="$emit('delete-run', $event)"
-          @recheck-run="$emit('recheck-run', $event)"
           @bulk-delete="$emit('bulk-delete', $event)"
           @update-ui="$emit('update-ui', $event)"
         />

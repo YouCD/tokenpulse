@@ -21,7 +21,7 @@
         </el-button>
         <el-tooltip
           v-if="failedCount && recheckEnabled"
-          content="重测失败档位（新建 run 只跑失败档；台账已含本轮观测，重测按完整上下文收敛）"
+          content="括号 = 本 run 中 all_ok=0 的档位数（如 400 被拒）。偏档/偏短只是标记、档位本身成功，不计入此按钮；重测它们用行内 ↻。新建 run 只跑失败档；台账已含本轮观测，重测按完整上下文收敛"
           placement="top"
         >
           <el-button size="small" class="recheck-failed-btn" @click="$emit('recheck-failed', props.run.id)">

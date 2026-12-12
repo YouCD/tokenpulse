@@ -160,6 +160,15 @@ type MatrixRunner struct {
 // engine meant a single run produced two ids, so its log lines could not be
 // grepped together.
 func NewMatrixRunner(cfg MatrixConfig, eventCh chan<- any, runID string) *MatrixRunner {
+	// Context tiers always measure low → high. Checkbox click order (frontend)
+	// or any API caller's array order must not decide the sequence: tier order
+	// is a measurement property (density ledger, cache warmth), not an input
+	// property. Sorted on the runner's own copy of cfg.
+	// Clone first: sort.Slice mutates the shared backing array, which would
+	// silently reorder the caller's slice (and whatever it persists) too.
+	cfg.Contexts = append([]int(nil), cfg.Contexts...)
+	sort.Slice(cfg.Contexts, func(i, j int) bool { return cfg.Contexts[i] < cfg.Contexts[j] })
+
 	client := NewBenchmarkClient(
 		cfg.GatewayURL,
 		cfg.APIKey,

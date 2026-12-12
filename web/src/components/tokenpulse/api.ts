@@ -474,9 +474,17 @@ export function ctxDevAnomaly(r: BenchRow): ApiAnomaly | undefined {
  *  auto-correct provenance. These are the rows the user may re-measure once
  *  the run has ended — the ledger then holds this run's observations (including
  *  the token count a rejected build reported), so the re-measure converges. */
+export function ctxShortAnomaly(r: BenchRow): ApiAnomaly | undefined {
+  return (r.anomalies || []).find((a) => a.type === 'ctx_short')
+}
+
 export function ctxMarked(r: BenchRow): boolean {
   return (r.anomalies || []).some(
-    (a) => a.type === 'ctx_deviation' || a.type === 'ctx_overflow' || a.type === 'ctx_retry'
+    (a) =>
+      a.type === 'ctx_deviation' ||
+      a.type === 'ctx_short' ||
+      a.type === 'ctx_overflow' ||
+      a.type === 'ctx_retry'
   )
 }
 
@@ -487,9 +495,13 @@ export function roundCount(r: BenchRow): number {
   return r.rep + r.revision
 }
 
-/** Anomalies for the status column: everything except the tier-deviation tag. */
+/** Anomalies for the status column: everything except the tier-label tags
+ *  (deviation / short), which render beside the length figure in the 上下文
+ *  column so the tier story reads in one place. */
 export function statusAnomalies(r: BenchRow): ApiAnomaly[] {
-  return (r.anomalies || []).filter((a) => a.type !== 'ctx_deviation')
+  return (r.anomalies || []).filter(
+    (a) => a.type !== 'ctx_deviation' && a.type !== 'ctx_short'
+  )
 }
 
 export function pointToRow(p: ApiPoint): BenchRow {

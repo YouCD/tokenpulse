@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -372,5 +373,20 @@ func TestFatalBreaker(t *testing.T) {
 	}
 	if !strings.Contains(msg, "HTTP 404") {
 		t.Errorf("abort message %q should carry the gateway's reason", msg)
+	}
+}
+
+func TestMatrixRunnerSortsContextsAscending(t *testing.T) {
+	// Checkbox click order (or any API caller's array order) must not decide
+	// the measurement sequence: the runner measures tiers low → high, and
+	// clones before sorting so the caller's slice stays untouched.
+	cfg := MatrixConfig{Contexts: []int{131072, 4096, 32768, 1024}}
+	mr := NewMatrixRunner(cfg, nil, "run-test-order")
+	want := []int{1024, 4096, 32768, 131072}
+	if !slices.Equal(mr.cfg.Contexts, want) {
+		t.Fatalf("want runner contexts %v, got %v", want, mr.cfg.Contexts)
+	}
+	if !slices.Equal(cfg.Contexts, []int{131072, 4096, 32768, 1024}) {
+		t.Fatalf("runner mutated caller's contexts: %v", cfg.Contexts)
 	}
 }
