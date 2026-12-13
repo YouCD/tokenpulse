@@ -125,6 +125,23 @@ export function useRunsData(deps: LiveRunDeps) {
         }
         r.name = runTitleParts(r.modelId, [], r.createdAt)
       }
+      // Carry hydrated detail rows over the fresh stubs. A list refresh (run
+      // settle, auto re-measure chain, delete) replaces every run with a
+      // rows:[] stub; blanking already-hydrated rows mid-render makes the
+      // compare/results views show empty or partial data for selected groups
+      // until each hydrate lands (the incident: after a re-measure, the compare
+      // lab rendered only the tiers whose run had re-hydrated in time).
+      // hydrateRun still re-fetches below (hydratedRuns is cleared), so the
+      // carried rows are a render floor, not a cache.
+      const prevById = new Map(store.runs.map((r) => [r.id, r]))
+      for (const r of runsList) {
+        const prev = prevById.get(r.id)
+        if (prev?.rows?.length) {
+          r.rows = prev.rows
+          r.scenarioSpans = prev.scenarioSpans
+          r.config = { ...r.config, ...prev.config }
+        }
+      }
       store.setRuns(runsList)
       // The list arrives as stubs (rows: []); drop stale hydration marks so
       // the watch below re-fetches details for the freshly replaced runs.
@@ -205,7 +222,11 @@ export function useRunsData(deps: LiveRunDeps) {
     if (!id || hydratedRuns.has(id)) return
     const existing = store.runs.find((r) => r.id === id)
     if (!existing) return
-    if (existing.rows.length) {
+    // Skip the fetch only for the live-streaming run (its rows are being
+    // appended by SSE). Carried-over or previously hydrated rows must NOT
+    // short-circuit: server-side merges (recheck) change a completed run's
+    // points, and the refresh has to pull the authoritative rows in.
+    if (existing.rows.length && store.liveRun.id === id) {
       hydratedRuns.add(id)
       return
     }

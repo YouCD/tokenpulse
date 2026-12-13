@@ -299,13 +299,28 @@ async function renderCmpChart() {
   )
 }
 
+// Self-healing resize: echarts.init captures the container size at call
+// time; when the compare view mounts mid-layout (picker/table still
+// settling) the instance is frozen at a collapsed width and every tier
+// squeezes into one pixel column — the "compare chart shows only a squiggle"
+// incident. A ResizeObserver re-syncs the canvas whenever the box changes.
+let cmpRO: ResizeObserver | null = null
+
 onMounted(() => {
-  nextTick(() => renderCmpChart())
+  nextTick(() => {
+    renderCmpChart()
+    if (cmpChart.value && typeof ResizeObserver !== 'undefined') {
+      cmpRO = new ResizeObserver(() => cmpInst?.resize?.())
+      cmpRO.observe(cmpChart.value)
+    }
+  })
   window.addEventListener('tp-theme-change', onThemeChange)
 })
 
 onUnmounted(() => {
   window.removeEventListener('tp-theme-change', onThemeChange)
+  cmpRO?.disconnect?.()
+  cmpRO = null
   cmpInst?.dispose?.()
   cmpInst = null
 })
