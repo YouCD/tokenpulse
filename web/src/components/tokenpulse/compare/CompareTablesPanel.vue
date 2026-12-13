@@ -23,12 +23,17 @@
           <span class="spacer"></span>
           <span class="dim ph-h">绿色高亮 = 该行最优</span>
         </div>
+        <div class="pivot-scroll">
         <table class="pivot">
           <thead>
             <tr>
               <th class="pv-metric">指标</th>
               <th v-for="e in props.entries" :key="e.key" :style="{ color: e.color }">
-                <span class="pv-dot" :style="{ background: e.color }"></span>{{ e.name }}
+                <el-tooltip placement="bottom" popper-class="cmp-chip-pop" :content="tooltipOf(e)">
+                  <span class="pv-h">
+                    <span class="pv-dot" :style="{ background: e.color }"></span>{{ e.name }}
+                  </span>
+                </el-tooltip>
               </th>
             </tr>
           </thead>
@@ -44,6 +49,7 @@
             </tr>
           </tbody>
         </table>
+        </div>
       </section>
 
       <!-- Per context length -->
@@ -55,12 +61,17 @@
             ></span
           >
         </div>
+        <div class="pivot-scroll">
         <table class="pivot">
           <thead>
             <tr>
               <th class="pv-metric">上下文</th>
               <th v-for="e in props.entries" :key="e.key" :style="{ color: e.color }">
-                <span class="pv-dot" :style="{ background: e.color }"></span>{{ e.name }}
+                <el-tooltip placement="bottom" popper-class="cmp-chip-pop" :content="tooltipOf(e)">
+                  <span class="pv-h">
+                    <span class="pv-dot" :style="{ background: e.color }"></span>{{ e.name }}
+                  </span>
+                </el-tooltip>
               </th>
             </tr>
           </thead>
@@ -79,6 +90,7 @@
             </tr>
           </tbody>
         </table>
+        </div>
       </section>
     </div>
   </el-card>
@@ -90,7 +102,7 @@
 // because the CSV builder needs the run list, which lives in the view.
 import { computed } from 'vue'
 import { List, Download } from '@element-plus/icons-vue'
-import { formatLength, scenarioShort } from '../format'
+import { formatLength, formatStamp, scenarioShort } from '../format'
 import { buildOverallTable, buildLengthTable, type CmpEntry } from './compareData'
 
 const props = defineProps<{
@@ -120,6 +132,14 @@ const metricMeta = computed(() => {
 
 const overallTable = computed(() => buildOverallTable(props.entries))
 const lengthTable = computed(() => buildLengthTable(props.entries, props.metric))
+
+/** Column-header tooltip: the run's own note, same contract as the compare
+ *  chips (note first, timestamp only as fallback so it is never empty).
+ *  The shared popper class keeps the user's line breaks. */
+function tooltipOf(e: CmpEntry): string {
+  const n = (e.run.note || '').trim()
+  return n || formatStamp(e.run.createdAt)
+}
 </script>
 
 <style scoped>

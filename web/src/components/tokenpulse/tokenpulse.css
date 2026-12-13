@@ -2277,9 +2277,9 @@ table.pivot {
   border-collapse: separate;
   border-spacing: 0;
   font-size: 12px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  overflow: hidden;
+  /* Frame (border/radius/clip) lives on .pivot-scroll instead: an
+     overflow:hidden here would make the table its own scroll container and
+     silently break the sticky first column. */
 }
 
 table.pivot th {
@@ -2311,6 +2311,43 @@ table.pivot td {
 table.pivot td:first-child {
   text-align: left;
   font-family: inherit;
+}
+
+/* Horizontal scroll + pinned label column: the pivot grows with the number
+   of selected runs, so each table sits in a scroll container and the first
+   column (指标 / 上下文 label) pins to the left like the bench table's
+   上下文 column. Sticky cells need an opaque background or the scrolled
+   columns show through; the card's gradient is subtle, so the band uses the
+   flat surface tone the gradient starts from. */
+.pivot-scroll {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+table.pivot {
+  min-width: max-content;
+}
+
+table.pivot th:first-child,
+table.pivot td:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: var(--surface);
+  box-shadow: 1px 0 0 var(--line);
+}
+
+table.pivot th:first-child {
+  background: var(--surface2);
+}
+
+table.pivot tbody tr:hover td:first-child {
+  background: color-mix(in srgb, var(--cyan) 4%, var(--surface));
+}
+
+table.pivot tr.avg td:first-child {
+  background: color-mix(in srgb, var(--cyan) 5%, var(--surface));
 }
 
 table.pivot tbody tr:hover td {
