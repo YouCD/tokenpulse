@@ -191,6 +191,25 @@
           <div class="st-cell">
             <span class="st-dot" :class="row.ok ? 'st-ok' : 'st-err'"></span>
             <AnomalyTags :anomalies="statusAnomalies(row)" />
+            <!-- 截断可见化：服务端在 max_tokens 处停止（finish_reason=length）。
+                 它不是测量错误——不进异常管线、不作为重测目标（重测同样会被截
+                 断），但这一档的读数撞到了预算上限，必须让用户看见。 -->
+            <el-tooltip
+              v-if="row.finish_reason === 'length'"
+              placement="top"
+              :show-after="120"
+            >
+              <template #content>
+                <div style="max-width: 280px; line-height: 1.5">
+                  <b>输出被截断</b>
+                  <div>
+                    服务端在 max_tokens 处停止（finish_reason=length）：本档输出已跑满预算，
+                    指标按实际输出计算；想测完整输出需调大 max_tokens。
+                  </div>
+                </div>
+              </template>
+              <el-tag size="small" type="info" effect="dark" class="trunc-tag">截断</el-tag>
+            </el-tooltip>
             <!-- 重测入口并入状态列：失败行与带上下文标记的行都给 ↻；
                  run 内只标记不自动重测，run 结束后才开放。 -->
             <el-tooltip
@@ -391,6 +410,13 @@ const summary = (): string[] => {
   flex-direction: column;
   align-items: center;
   gap: 3px;
+}
+
+/* Truncation badge: info-tone, same footprint as the stall badge so the
+   stacked status cell keeps its rhythm. */
+.trunc-tag {
+  font-size: 10.5px;
+  cursor: help;
 }
 
 /* Stall trace badge (LLM-SPEED's ⚠停滞): amber, small, tooltip carries the

@@ -436,6 +436,9 @@ export interface BenchRow {
   stallMs: number
   stallCount: number
   maxGapMs: number
+  /** finish_reason of the point's requests: 'length' when any request was
+   *  capped at max_tokens — the status column surfaces a 截断 badge for it. */
+  finish_reason: string
   out: number
   total: number
   preview: string
@@ -564,6 +567,13 @@ export function pointToRow(p: ApiPoint): BenchRow {
     preview: reqs[0]?.preview || '',
     err: errReq?.err || p.err || '',
     anomalies: p.anomalies || [],
+    // Truncation visibility: the point hit max_tokens when any of its
+    // requests ended with finish_reason=length. Repeats/concurrency can mix
+    // stop and length; one truncated request means the budget capped this
+    // tier's reading, which is what the status badge surfaces.
+    finish_reason: reqs.some((r) => r.finish_reason === 'length')
+      ? 'length'
+      : reqs.find((r) => r.finish_reason)?.finish_reason || '',
   }
 }
 
