@@ -424,6 +424,14 @@ function removeCompare(runId: string) {
   }
 }
 
+// The compare selection now survives refreshes; deleted runs must not linger
+// in it — the 8-slot cap would let a stale id crowd out a real one.
+watch(runs, (list) => {
+  const alive = new Set((list || []).map((r) => r.id))
+  const kept = ui.value.compareIds.filter((id) => alive.has(id))
+  if (kept.length !== ui.value.compareIds.length) ui.value.compareIds = kept
+})
+
 function getCompareRuns(): Run[] {
   return runs.value.filter((r) => ui.value.compareIds.includes(r.id))
 }

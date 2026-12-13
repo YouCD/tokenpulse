@@ -92,8 +92,11 @@ const props = defineProps<{
   min-width: 0;
 }
 
+/* User-entered text: same ink colour as the editors it mirrors (see the
+   .el-textarea__inner rule in main.css) — dimming it here made the note read
+   as placeholder rather than content. */
 .annot-note {
   white-space: pre-wrap;
-  color: var(--dim);
+  color: var(--ink);
 }
 </style>

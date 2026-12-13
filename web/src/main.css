@@ -294,6 +294,14 @@ body {
   font-family: var(--sans);
 }
 
+/* Textareas must read like the rest of the inputs: without this rule EP falls
+   back to --el-text-color-regular (#8fa3c8), which left the notes box visibly
+   dimmer than the model-id field beside it. */
+.el-textarea__inner {
+  color: var(--ink);
+  font-family: var(--sans);
+}
+
 .el-input__inner::placeholder {
   color: var(--faint);
 }

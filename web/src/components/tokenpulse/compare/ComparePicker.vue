@@ -52,7 +52,14 @@
                 @click="toggleCompare(run.id)"
               >
                 <span class="cc-dot" :style="{ background: run.color }"></span>
-                <span class="cc-name">{{ run.name }}</span>
+                <!-- Model truncates, timestamp never does: the chip used to
+                     ellipsize the combined "model · stamp" string, which cut
+                     the stamp mid-digits ("00:0…") — the one part of the
+                     label that identifies the run. -->
+                <span class="cc-body">
+                  <span class="cc-model">{{ run.modelId }}</span>
+                  <span class="cc-ts">{{ formatStamp(run.createdAt) }}</span>
+                </span>
                 <el-icon v-if="props.ui.compareIds.includes(run.id)"><CircleClose /></el-icon>
               </el-button>
             </el-tooltip>

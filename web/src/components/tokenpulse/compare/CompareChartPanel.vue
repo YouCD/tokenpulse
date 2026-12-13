@@ -197,7 +197,9 @@ async function renderCmpChart() {
   cmpInst.setOption(
     {
       backgroundColor: 'transparent',
-      grid: { left: 56, right: 20, top: 20, bottom: 30 },
+      // top: room for the y-axis unit name ("tok/s" / "s") — at 20 the
+      // canvas edge clipped its first line.
+      grid: { left: 56, right: 20, top: 34, bottom: 30 },
       // Built-in legend replaced by the grouped HTML legend (see template).
       legend: { show: false },
       tooltip: {

@@ -1974,21 +1974,48 @@ bold label */
   box-shadow: 0 0 6px color-mix(in srgb, var(--c) 60%, transparent);
 }
 
-.cmp-chip.is-active .cc-name {
+.cmp-chip.is-active .cc-model {
   color: var(--ink);
 }
 
-.cc-name {
-  width: 180px;
-  flex: none;
-  margin-right: 6px;
+/* EP wraps button content in an extra <span>; left inline it swallows the
+   row layout — gap stops applying between dot/model/stamp and the stamp
+   overflows the chip instead of the model truncating. */
+.cmp-chip > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* Two-line chip body: the model id truncates on the first line, the stamp
+   stays whole on the second — a single line could never fit both inside the
+   picker's column without starving one of them. */
+.cc-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  flex: 1 1 auto;
+  line-height: 1.35;
+}
+
+.cc-model {
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-weight: 500;
 }
 
-.cmp-chip:not(.is-active) .cc-name {
+.cc-ts {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--dim);
+}
+
+.cmp-chip:not(.is-active) .cc-model {
   color: var(--dim);
 }
 

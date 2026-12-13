@@ -211,6 +211,35 @@ export const useTokenPulseStore = defineStore('tokenpulse', () => {
     },
   )
 
+  // Persist the compare lab's selection and saved presets: they were the only
+  // UIState pieces that vanished on refresh, so a built-up comparison (and any
+  // named preset) was lost the moment the page reloaded. Stale run ids are
+  // pruned by App.vue once the run list is known.
+  const CMP_KEY = 'tokenpulse-compare'
+  try {
+    const savedCmp = JSON.parse(localStorage.getItem(CMP_KEY) || 'null')
+    if (savedCmp && typeof savedCmp === 'object') {
+      if (Array.isArray(savedCmp.compareIds)) ui.value.compareIds = savedCmp.compareIds
+      if (Array.isArray(savedCmp.presets)) ui.value.presets = savedCmp.presets
+    }
+  } catch {
+    /* private mode / corrupt blob — start empty */
+  }
+  watch(
+    [() => ui.value.compareIds, () => ui.value.presets],
+    () => {
+      try {
+        localStorage.setItem(
+          CMP_KEY,
+          JSON.stringify({ compareIds: ui.value.compareIds, presets: ui.value.presets }),
+        )
+      } catch {
+        /* ignore */
+      }
+    },
+    { deep: true },
+  )
+
   const liveRun = ref<LiveRun>({
     id: null,
     providerName: '',
