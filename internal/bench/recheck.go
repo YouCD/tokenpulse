@@ -18,6 +18,12 @@ const RecheckTolerance = 0.05
 // pairs are this tier's builds, so a prediction derived from one build
 // does not misfire on the next (the cross-tier mixing that made ratio
 // corrections oscillate). ok=false when history cannot speak (empty).
+//
+// Every prediction passes through probeGuard: a char count that lands on a
+// build the ledger already measured would re-send the same bytes and teach
+// the loop nothing — the incident this guard exists for: a 128k tier
+// re-measured four byte-identical rounds (same chars, same reported tokens)
+// because the correction kept selecting a build already in history.
 func TierChars(pairs [][2]float64, target int) (int, bool) {
 	const minChars, maxChars = 1000.0, 8_000_000.0
 	if target <= 0 || len(pairs) == 0 {
@@ -50,6 +56,8 @@ func TierChars(pairs [][2]float64, target int) (int, bool) {
 	// over-cap build with a shallow one and extrapolate across a density step.
 	sorted := dedup
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i][0] < sorted[j][0] })
+	// finish applies the repeat-build guard to every prediction path.
+	finish := func(next float64) (int, bool) { return ok(probeGuard(next, dedup, target)) }
 	if len(sorted) >= 2 {
 		c1, t1 := sorted[len(sorted)-2][0], sorted[len(sorted)-2][1]
 		c2, t2 := sorted[len(sorted)-1][0], sorted[len(sorted)-1][1]
@@ -64,19 +72,61 @@ func TierChars(pairs [][2]float64, target int) (int, bool) {
 			tgt := float64(target)
 			switch {
 			case tgt >= t1 && tgt <= t2: // bracketed: interpolate from the shallower point
-				return ok(c1 + (tgt-t1)*marginal)
+				return finish(c1 + (tgt-t1)*marginal)
 			case tgt > t2: // deeper than history: extrapolate from the deepest point
-				return ok(c2 + (tgt-t2)*marginal)
+				return finish(c2 + (tgt-t2)*marginal)
 			default: // shallower than history: extrapolate downwards
-				return ok(c1 - (t1-tgt)*marginal)
+				return finish(c1 - (t1-tgt)*marginal)
 			}
 		}
 	}
 	c, t := sorted[len(sorted)-1][0], sorted[len(sorted)-1][1]
 	if c > 0 && t > 0 {
-		return ok(c * float64(target) / t)
+		return finish(c * float64(target) / t)
 	}
 	return 0, false
+}
+
+// probeGuard keeps the correction loop informative: when the predicted char
+// count lands within 0.5% of a build the ledger already measured, re-sending
+// it would repeat the same bytes and return the same tokens — the loop would
+// spin without new evidence (the four-identical-rounds 128k incident).
+// Substitute a fresh probe instead: the char midpoint between the bracketing
+// under/over builds (deepest below target, shallowest above), nudged clear of
+// exact repeats when that midpoint itself collides; failing a bracket, a small
+// multiplicative nudge off the colliding value.
+func probeGuard(next float64, dedup [][2]float64, target int) float64 {
+	collides := func(x float64) bool {
+		for _, p := range dedup {
+			if p[0] > 0 && abs(x-p[0])/p[0] < 0.005 {
+				return true
+			}
+		}
+		return false
+	}
+	if !collides(next) {
+		return next
+	}
+	var under, over [2]float64
+	for _, p := range dedup {
+		if p[1] > 0 && p[1] <= float64(target) && (under[0] == 0 || p[1] > under[1]) {
+			under = p
+		}
+		if p[1] > float64(target) && (over[0] == 0 || p[1] < over[1]) {
+			over = p
+		}
+	}
+	if under[0] > 0 && over[0] > 0 && under[0] != over[0] {
+		mid := (under[0] + over[0]) / 2
+		if !collides(mid) {
+			return mid
+		}
+		return mid + (over[0]-under[0])*0.01
+	}
+	if collides(next*1.02) {
+		return next * 1.04
+	}
+	return next * 1.02
 }
 
 // Corrections returns the user-initiated corrections for a run's tiers, keyed

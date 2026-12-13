@@ -111,3 +111,98 @@ func TestCorrectionsEmpty(t *testing.T) {
 		t.Fatalf("want empty corrections, got %v %v", chars, scales)
 	}
 }
+
+func TestTierCharsProbeGuardBreaksRepeat(t *testing.T) {
+	// The 128k stall: prediction collapses onto a build already in the ledger.
+	// Target equals the shallower build's token count, so the secant returns
+	// exactly that build's char count — re-sending it would repeat the round.
+	// The guard substitutes the char midpoint of the bracketing builds.
+	pairs := [][2]float64{{400000, 122268}, {478524, 152160}}
+	c, ok := TierChars(pairs, 122268)
+	if !ok {
+		t.Fatal("want a prediction, got false")
+	}
+	if c == 400000 {
+		t.Fatalf("prediction repeats an existing build (%d), guard failed", c)
+	}
+	if c < 430000 || c > 450000 {
+		t.Fatalf("want midpoint probe ~439262, got %d", c)
+	}
+}
+
+func TestTierCharsProbeGuardKeepsFreshPredictions(t *testing.T) {
+	// Real degenerate 131072 ledger (over-build + two near-identical
+	// under-builds): the secant prediction must stay clear of every measured
+	// build so the next round carries new information.
+	pairs := [][2]float64{{478524, 152160}, {436860, 122268}, {436854, 122263}}
+	c, ok := TierChars(pairs, 131072)
+	if !ok {
+		t.Fatal("want a prediction, got false")
+	}
+	for _, p := range pairs {
+		if abs(float64(c)-p[0])/p[0] < 0.005 {
+			t.Fatalf("prediction %d collides with measured build %.0f", c, p[0])
+		}
+	}
+	if c < 440000 || c > 460000 {
+		t.Fatalf("want bracketed-marginal chars ~449131, got %d", c)
+	}
+}
+
+func TestRecheckLoopConvergesOnDegenerateLedger(t *testing.T) {
+	// Simulated gateway: tokens = chars / 3.6. The tier starts with a
+	// degenerate ledger (one under-build observed twice) and must converge
+	// inside the ±5% band within a few rounds — the loop the auto re-measure
+	// drives must never spin on repeated builds.
+	const target = 131072
+	resp := func(chars float64) float64 { return chars / 3.6 }
+	hist := [][2]float64{{436854, 122263}, {436854, 122263}}
+	seen := map[float64]bool{}
+	for round := 0; round < 5; round++ {
+		c, ok := TierChars(hist, target)
+		if !ok {
+			t.Fatalf("round %d: no prediction", round)
+		}
+		if seen[float64(c)] {
+			t.Fatalf("round %d: re-sent build %d already measured", round, c)
+		}
+		seen[float64(c)] = true
+		tok := resp(float64(c))
+		hist = append(hist, [2]float64{float64(c), tok})
+		if abs(tok-float64(target))/float64(target) <= 0.05 {
+			return // converged
+		}
+	}
+	t.Fatal("loop did not converge within 5 rounds")
+}
+
+func TestRecheckLoopConvergesWithPlateau(t *testing.T) {
+	// Harder gateway: tokens saturate at 122263 for chars up to 440000
+	// (the plateau shape that produced four identical rounds), then resume
+	// linear growth. The guard must still force fresh probes and converge.
+	const target = 131072
+	resp := func(chars float64) float64 {
+		if chars <= 440000 {
+			return 122263
+		}
+		return 122263 + (chars-440000)/2.0
+	}
+	hist := [][2]float64{{436854, 122263}, {436860, 122268}}
+	seen := map[float64]bool{}
+	for round := 0; round < 8; round++ {
+		c, ok := TierChars(hist, target)
+		if !ok {
+			t.Fatalf("round %d: no prediction", round)
+		}
+		if seen[float64(c)] {
+			t.Fatalf("round %d: re-sent build %d already measured", round, c)
+		}
+		seen[float64(c)] = true
+		tok := resp(float64(c))
+		hist = append(hist, [2]float64{float64(c), tok})
+		if abs(tok-float64(target))/float64(target) <= 0.05 {
+			return
+		}
+	}
+	t.Fatal("loop did not converge within 8 rounds")
+}

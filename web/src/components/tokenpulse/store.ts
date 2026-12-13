@@ -27,6 +27,10 @@ export interface Selection {
   replyMode: string
   /** 'auto' (default, same as LLM-SPEED) = follow server default. */
   thinking: string
+  /** Auto re-measure: when a live run settles, failed tiers or context
+   *  deviation/anomalies trigger one automatic recheck pass (results merge
+   *  into the source run in place). Opt-in; off keeps rechecks manual. */
+  autoRecheck: boolean
 }
 
 export interface RunGroup {
@@ -123,6 +127,7 @@ export const useTokenPulseStore = defineStore('tokenpulse', () => {
     maxTokens: 1024,
     replyMode: 'echo',
     thinking: 'auto',
+    autoRecheck: false,
   })
 
   // Load selection from localStorage on store initialization
@@ -144,6 +149,8 @@ export const useTokenPulseStore = defineStore('tokenpulse', () => {
         const kept = selection.value.scenarios.filter((s: unknown) => isValidScenario(String(s)))
         selection.value.scenarios = kept.length ? kept : ['creative']
       }
+      // Older persisted selections predate the flag: coerce to boolean.
+      selection.value.autoRecheck = selection.value.autoRecheck === true
       console.log('Loaded selection from localStorage:', selection.value)
     } catch (e) {
       console.warn('Failed to load selection from localStorage:', e)

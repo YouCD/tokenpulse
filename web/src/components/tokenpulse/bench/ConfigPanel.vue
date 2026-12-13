@@ -159,6 +159,20 @@
           </el-radio-group>
         </el-form-item>
       </div>
+      <div class="cfg-row">
+        <el-form-item label="自动重测" class="tight-item">
+          <el-switch
+            :model-value="props.selection.autoRecheck"
+            @update:model-value="(v: any) => emit('update-sel', { autoRecheck: !!v })"
+          />
+          <el-tooltip
+            content="测速结束后若仍有问题档位（失败 / 上下文偏差 / 异常），自动反复重测，直到全部干净或无法改善为止；结果就地并入原 run。关闭则全部手动。"
+            placement="top"
+          >
+            <span class="hint">结束后自动重测直到收敛</span>
+          </el-tooltip>
+        </el-form-item>
+      </div>
 
     </el-form>
 
