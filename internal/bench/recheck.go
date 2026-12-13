@@ -123,7 +123,7 @@ func probeGuard(next float64, dedup [][2]float64, target int) float64 {
 		}
 		return mid + (over[0]-under[0])*0.01
 	}
-	if collides(next*1.02) {
+	if collides(next * 1.02) {
 		return next * 1.04
 	}
 	return next * 1.02

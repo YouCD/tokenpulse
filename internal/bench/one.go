@@ -1,43 +1,16 @@
 package bench
 
 import (
-	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"math"
-	"net"
-	"strings"
-	"syscall"
 	"time"
-	"unicode/utf8"
 
 	"tokenpulse/internal/models"
 
 	"github.com/go-resty/resty/v2"
 )
-
-// maxPreviewBytes caps the generated-output preview sent to the frontend.
-// 1600 bytes ≈ 400 runes in the worst case (4 bytes per rune). Truncation
-// snaps back to a UTF-8 rune boundary so multi-byte characters stay intact,
-// and it is O(1) (at most 3 backsteps) so it is safe to run per token.
-const maxPreviewBytes = 1600
-
-// decodeGapCapS is the per-gap cap (seconds) of the net decode caliber: every
-// inter-block gap contributes at most this much to the corrected window, so
-// transport/scheduling stalls beyond the cap stop inflating it. Ported from
-// LLM-SPEED's DECODE_GAP_CAP (ADR-0017 lowered it 3s → 1s: healthy-tail cloud
-// scheduling pauses of 1~2s are corrected too).
-const decodeGapCapS = 1.0
-
-// stallThresholdS is the diagnostic gate below the correction cap: gaps ≥ this
-// are recorded as stalls (annotated, never altering the raw reading) while
-// only the part above the cap is deducted from the net caliber. Two gates by
-// design — sub-second pauses (e.g. 0.6s inside a 10s decode) should be visible
-// without being corrected. Ported from LLM-SPEED's STALL_THRESHOLD_S.
-const stallThresholdS = 0.5
 
 // Sentinel errors for request failures
 var (
@@ -105,68 +78,6 @@ func NewBenchmarkClient(baseURL, apiKey string, timeout time.Duration) *Benchmar
 	return &BenchmarkClient{
 		client: client,
 	}
-}
-
-// streamState accumulates timing and content data while consuming an SSE stream
-type streamState struct {
-	firstTime      time.Time
-	lastTime       time.Time
-	textLen        int
-	reasonLen      int
-	usage          map[string]any
-	finishReason   string
-	previewContent strings.Builder
-	previewReason  strings.Builder
-
-	// Net-caliber accumulators over the inter-block gap timeline (folded in
-	// by noteGap): the corrected window, the longest single gap, and the
-	// stall sum/count at the stallThresholdS gate.
-	adjTime    float64
-	maxGap     float64
-	stallS     float64
-	stallCount int
-}
-
-// noteGap folds one inter-arrival gap (seconds) between content blocks into
-// the net-caliber accumulators. Pure so the accounting is unit-testable
-// without a live clock:
-//   - the corrected window takes min(gap, decodeGapCapS) per gap, so stalls
-//     beyond the cap stop dragging it;
-//   - gaps ≥ stallThresholdS are counted as stalls at full value (the gate is
-//     a detection threshold, not a time discount).
-func (st *streamState) noteGap(gap float64) {
-	if gap < 0 {
-		gap = 0 // coarse clock or extreme burst: same-instant arrivals count as 0
-	}
-	st.adjTime += math.Min(gap, decodeGapCapS)
-	if gap > st.maxGap {
-		st.maxGap = gap
-	}
-	if gap >= stallThresholdS {
-		st.stallS += gap
-		st.stallCount++
-	}
-}
-
-// One executes a single benchmark request and returns timing + usage data
-// transientRetryMax is the number of extra attempts for transport-level flaps
-// (LLM-SPEED TRANSIENT_RETRY_MAX: 2 extra = 3 attempts total, linear backoff).
-const transientRetryMax = 2
-
-// isTransientTransportErr classifies transport-level failures worth retrying:
-// EOFs, connection resets/refusals, deadlines and net op errors. HTTP-level
-// failures never reach here — they surface as responses, not errors.
-func isTransientTransportErr(err error) bool {
-	if err == nil {
-		return false
-	}
-	var opErr *net.OpError
-	return errors.Is(err, io.EOF) ||
-		errors.Is(err, io.ErrUnexpectedEOF) ||
-		errors.Is(err, syscall.ECONNRESET) ||
-		errors.Is(err, syscall.ECONNREFUSED) ||
-		errors.Is(err, context.DeadlineExceeded) ||
-		errors.As(err, &opErr)
 }
 
 func (bc *BenchmarkClient) One(ctx context.Context, params RequestParams) (*RequestResult, error) {
@@ -294,126 +205,6 @@ func buildPayload(params RequestParams) map[string]any {
 	return payload
 }
 
-// applyDelta merges a chunk delta into the stream state and reports whether
-// any visible (content or reasoning) text arrived.
-func applyDelta(delta map[string]any, st *streamState) bool {
-	hasContent := false
-	if content, ok := delta["content"].(string); ok && content != "" {
-		st.textLen += len(content)
-		st.previewContent.WriteString(content)
-		hasContent = true
-	}
-	// Support both "reasoning" and "reasoning_content" fields
-	if reasoning, ok := delta["reasoning"].(string); ok && reasoning != "" {
-		st.reasonLen += len(reasoning)
-		st.previewReason.WriteString(reasoning)
-		hasContent = true
-	}
-	if reasoningContent, ok := delta["reasoning_content"].(string); ok && reasoningContent != "" {
-		st.reasonLen += len(reasoningContent)
-		st.previewReason.WriteString(reasoningContent)
-		hasContent = true
-	}
-	return hasContent
-}
-
-// finalizeResult computes TTFT/decode metrics from the stream state into result
-func finalizeResult(st *streamState, startTime time.Time, result *RequestResult) {
-	// First-token timing (milliseconds since request start)
-	if !st.firstTime.IsZero() {
-		result.FirstAbs = float64(st.firstTime.UnixNano()) / 1e9
-		result.TTFT = st.firstTime.Sub(startTime).Seconds() * 1000 // milliseconds
-	}
-	if !st.lastTime.IsZero() {
-		result.LastAbs = float64(st.lastTime.UnixNano()) / 1e9
-	}
-	result.FinishReason = st.finishReason
-
-	// Build the trimmed preview of the generated output (prefer visible content,
-	// fall back to reasoning text for reasoning-only models).
-	preview := st.previewContent.String()
-	if preview == "" {
-		preview = st.previewReason.String()
-	}
-	result.Preview = trimPreview(preview)
-
-	// Calculate decode window and speed
-	if !st.firstTime.IsZero() && !st.lastTime.IsZero() {
-		result.DecodeWindow = st.lastTime.Sub(st.firstTime).Seconds() * 1000 // milliseconds
-
-		// Net decode caliber: the gap-corrected window and the rate over it.
-		// A positive raw window guarantees at least one recorded gap, so the
-		// corrected window is positive whenever the raw one is — no guard
-		// beyond the raw window's own is needed here.
-		if st.adjTime > 0 {
-			result.DecodeWindowAdj = st.adjTime * 1000
-		}
-
-		outTokens := 0
-		// Extract token counts from usage or estimate
-		if st.usage != nil {
-			if pt, ok := st.usage["prompt_tokens"].(float64); ok {
-				result.PromptTokens = int(pt)
-				result.UsageReal = true
-			}
-			if ct, ok := st.usage["completion_tokens"].(float64); ok {
-				outTokens = int(ct)
-				result.UsageReal = true
-			}
-			// Cache-hit accounting (LLM-SPEED _cache_hit_from_usage): vLLM's
-			// prompt_cache_hit_tokens, the OpenAI/LiteLLM nested
-			// prompt_tokens_details.cached_tokens, and Anthropic's
-			// cache_read_input_tokens, in that order of preference.
-			if ch, ok := st.usage["prompt_cache_hit_tokens"].(float64); ok {
-				result.CacheHit = int(ch)
-				result.CacheReported = true
-			} else if details, ok := st.usage["prompt_tokens_details"].(map[string]any); ok {
-				if ch, ok := details["cached_tokens"].(float64); ok {
-					result.CacheHit = int(ch)
-					result.CacheReported = true
-				}
-			} else if ch, ok := st.usage["cache_read_input_tokens"].(float64); ok {
-				result.CacheHit = int(ch)
-				result.CacheReported = true
-			}
-		}
-
-		// Fallback: estimate based on character count (rough heuristic)
-		if !result.UsageReal {
-			outTokens = (st.textLen + st.reasonLen) / 4 // ~4 chars per token estimate
-		}
-
-		result.OutTokens = outTokens
-
-		if result.DecodeWindow > 0 {
-			result.DecodeSpeed = float64(outTokens) / (result.DecodeWindow / 1000)
-		}
-		if result.DecodeWindowAdj > 0 && outTokens > 0 {
-			result.DecodeSpeedAdj = float64(outTokens) / (result.DecodeWindowAdj / 1000)
-		}
-	}
-
-	// Stall diagnostics ride along even on failed-ish streams: they describe
-	// what the transport did, independent of whether tokens arrived.
-	result.MaxGapMs = st.maxGap * 1000
-	result.StallMs = st.stallS * 1000
-	result.StallCount = st.stallCount
-}
-
-// trimPreview truncates s to maxPreviewBytes, snapping back to a UTF-8 rune
-// boundary so multi-byte characters are never split. It is O(1) (at most 3
-// backsteps), making it safe to call on every streamed token.
-func trimPreview(s string) string {
-	if len(s) <= maxPreviewBytes {
-		return s
-	}
-	cut := maxPreviewBytes
-	for cut > 0 && !utf8.RuneStart(s[cut]) {
-		cut--
-	}
-	return s[:cut] + "…"
-}
-
 // MeasureRTT measures the network RTT baseline using GET /models.
 //
 // The path is relative to the base URL, which by convention already ends in
@@ -453,103 +244,4 @@ func (bc *BenchmarkClient) MeasureRTT(ctx context.Context, samples int) float64 
 	}
 
 	return minRTT
-}
-
-// consumeStream reads the SSE stream, filling in streamState. It returns an
-// error only when the context is cancelled mid-stream.
-func (bc *BenchmarkClient) consumeStream(
-	ctx context.Context,
-	params RequestParams,
-	startTime time.Time,
-	body io.Reader,
-) (*streamState, error) {
-	stream := bufio.NewScanner(body)
-	stream.Buffer(make([]byte, 0, 64*1024), 1024*1024) // 1MB max line size
-
-	st := &streamState{}
-
-	for stream.Scan() {
-		select {
-		case <-ctx.Done():
-			return st, fmt.Errorf("stream aborted: %w", ctx.Err())
-		default:
-		}
-
-		line := stream.Text()
-		if !strings.HasPrefix(line, "data: ") {
-			continue
-		}
-
-		data := strings.TrimPrefix(line, "data: ")
-		if data == "[DONE]" {
-			break
-		}
-
-		var chunk map[string]any
-		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
-			continue // Skip malformed chunks
-		}
-
-		now := time.Now()
-
-		// Extract usage (usually in final chunk)
-		if u, ok := chunk["usage"].(map[string]any); ok && len(u) > 0 {
-			st.usage = u
-		}
-
-		// Extract content/reasoning deltas
-		choices, ok := chunk["choices"].([]any)
-		if !ok || len(choices) == 0 {
-			continue
-		}
-
-		choice, ok := choices[0].(map[string]any)
-		if !ok {
-			continue
-		}
-
-		delta, ok := choice["delta"].(map[string]any)
-		if !ok {
-			continue
-		}
-
-		hasContent := applyDelta(delta, st)
-
-		if hasContent {
-			if st.firstTime.IsZero() {
-				st.firstTime = now
-				if params.OnFirstToken != nil {
-					params.OnFirstToken(now.Sub(startTime).Seconds() * 1000) // milliseconds
-				}
-			} else {
-				// Gap timeline from the second content event on: st.lastTime
-				// still holds the previous content event's arrival, so the
-				// difference is exactly this block's inter-arrival gap. Every
-				// event contributes one gap (same-instant arrivals count as 0),
-				// keeping the corrected window's denominator one-to-one with the
-				// events — a dropped zero-gap would skew it.
-				st.noteGap(now.Sub(st.lastTime).Seconds())
-			}
-			st.lastTime = now
-		}
-
-		// Stream every token to the frontend in real time. The callback ends in a
-		// non-blocking channel send (MatrixRunner.emitEvent), so this never blocks
-		// the measurement loop; crowded previews are dropped at the channel level
-		// instead of result events.
-		if params.OnPreview != nil && hasContent {
-			pv := st.previewContent.String()
-			if pv == "" {
-				pv = st.previewReason.String()
-			}
-			params.OnPreview(trimPreview(pv))
-		}
-
-		// Extract finish reason
-		if fr, ok := choice["finish_reason"].(string); ok && fr != "" {
-			st.finishReason = fr
-		}
-	}
-
-	return st, nil
 }
