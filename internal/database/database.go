@@ -4,10 +4,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 
 	"github.com/youcd/toolkit/log"
 )
@@ -16,8 +16,10 @@ import (
 var DB *gorm.DB
 
 // InitDB initializes the database connection
-// Uses pure Go SQLite (no CGO required)
-func InitDB(dataDir string) (*gorm.DB, error) {
+// Uses pure Go SQLite (no CGO required).
+// logLevel is the app-wide level from main: "debug" logs every SQL statement
+// through the unified zap logger, other levels keep SQL silent.
+func InitDB(dataDir, logLevel string) (*gorm.DB, error) {
 	// SQLite database path
 	dbPath := filepath.Join(dataDir, "tokenpulse.db")
 
@@ -35,8 +37,12 @@ func InitDB(dataDir string) (*gorm.DB, error) {
 	}
 
 	// Configure GORM
+	// SQL logging goes through the unified zap logger instead of gorm's
+	// stdout writer: at the default "info" level SQL stays silent, bumping
+	// the global level to debug (log.SetLogLevel("debug")) prints every
+	// statement with colour + elapsed; 200ms marks slow queries red.
 	config := &gorm.Config{
-		Logger: logger.Default.LogMode(logger.Info),
+		Logger: log.NewGormLogger(200*time.Millisecond, logLevel),
 		// Disable foreign key constraints for better compatibility
 		DisableForeignKeyConstraintWhenMigrating: true,
 	}

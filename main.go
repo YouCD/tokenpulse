@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -27,9 +28,10 @@ var (
 
 func main() {
 	var (
-		port    = flag.Int("port", 8081, "Server port")
-		dataDir = flag.String("data", "./data", "Data directory for SQLite database")
-		showVer = flag.Bool("version", false, "Print version and exit")
+		port     = flag.Int("port", 8081, "Server port")
+		dataDir  = flag.String("data", "./data", "Data directory for SQLite database")
+		showVer  = flag.Bool("version", false, "Print version and exit")
+		logLevel = flag.String("log-level", "", "Log level: debug|info|warn|error|panic|fatal (default info; env TOKENPULSE_LOG_LEVEL wins)")
 	)
 	flag.Parse()
 
@@ -38,11 +40,23 @@ func main() {
 		return
 	}
 
-	// Initialize logger with default config (stdout only, info level)
+	// Single source of truth for the log level: env overrides the flag, the
+	// flag overrides the default. The same string drives the zap level, the
+	// GORM SQL-logger mapping and gin's mode, so "-log-level debug" turns SQL
+	// + route dumps on everywhere and "info" turns them off everywhere.
+	level := strings.TrimSpace(os.Getenv("TOKENPULSE_LOG_LEVEL"))
+	if level == "" {
+		level = strings.TrimSpace(*logLevel)
+	}
+	if level == "" {
+		level = "info"
+	}
+
+	// Initialize logger with default config (stdout only)
 	log.Init(&log.Config{
 		Stdout: true,
 	})
-	log.SetLogLevel("info")
+	log.SetLogLevel(level)
 
 	log.GetLogger().Infof("Starting Token Pulse server on port %d with data dir: %s", *port, *dataDir)
 
@@ -52,7 +66,7 @@ func main() {
 	}
 
 	// Create server
-	srv, err := server.NewServer(*port, *dataDir)
+	srv, err := server.NewServer(*port, *dataDir, level)
 	if err != nil {
 		log.GetLogger().Fatalf("Failed to create server: %v", err)
 	}

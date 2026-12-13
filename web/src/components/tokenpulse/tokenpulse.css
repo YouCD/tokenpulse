@@ -1932,7 +1932,8 @@ bold label */
 }
 
 .cmp-picker .cmp-chip {
-  margin: 0;
+  /* Breathing room: chips used to sit edge-to-edge inside their grid cells. */
+  margin: 0 0 10px;
 }
 
 .cmp-chip {
@@ -1940,7 +1941,13 @@ bold label */
   align-items: center;
   justify-content: flex-start;
   gap: 8px;
-  width: fit-content;
+  /* EP pins small buttons to height:24px — the two-row chip body (32px)
+     overflowed the pill and the stamp rendered outside its border. */
+  height: auto;
+  line-height: 1.35;
+  /* Full column width: the chip used to shrink-to-fit, which starved the
+     model id whenever the stamp was long enough to matter. */
+  width: 100%;
   max-width: 100%;
   min-width: 0;
   padding: 7px 13px;
@@ -1978,6 +1985,14 @@ bold label */
   color: var(--ink);
 }
 
+/* Note tooltip keeps the note's own formatting: pre-line preserves the
+   newlines the user typed (white-space is inherited into the content). */
+.cmp-chip-pop {
+  white-space: pre-line;
+  line-height: 1.5;
+  max-width: 340px;
+}
+
 /* EP wraps button content in an extra <span>; left inline it swallows the
    row layout — gap stops applying between dot/model/stamp and the stamp
    overflows the chip instead of the model truncating. */
@@ -1989,9 +2004,9 @@ bold label */
   min-width: 0;
 }
 
-/* Two-line chip body: the model id truncates on the first line, the stamp
-   stays whole on the second — a single line could never fit both inside the
-   picker's column without starving one of them. */
+/* Two-row chip body (user's pick): the picker's grid column is ~231px, too
+   narrow for model + full stamp on one row — stacking keeps both legible
+   without truncating either in practice. */
 .cc-body {
   display: flex;
   flex-direction: column;
@@ -2001,8 +2016,13 @@ bold label */
   line-height: 1.35;
 }
 
-.cc-model {
+.cc-body > * {
+  flex: none;
+  min-width: 0;
   max-width: 100%;
+}
+
+.cc-model {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2011,7 +2031,7 @@ bold label */
 
 .cc-ts {
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--dim);
 }
 

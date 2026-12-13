@@ -41,9 +41,9 @@
           <span class="cmp-group-name">{{ g.name }}</span>
           <span class="cmp-group-count">{{ g.runs.length }}</span>
         </div>
-        <el-row v-show="!collapsedGroups[g.key]" class="cmp-picker" :gutter="10">
+        <el-row v-show="!collapsedGroups[g.key]" class="cmp-picker" :gutter="14">
           <el-col v-for="run in g.runs" :key="run.id" :xs="24" :sm="8" :md="8" :lg="8">
-            <el-tooltip :content="tooltipOf(run)" placement="top">
+            <el-tooltip :content="tooltipOf(run)" placement="top" popper-class="cmp-chip-pop">
               <el-button
                 size="small"
                 class="cmp-chip"
@@ -86,11 +86,12 @@ import { useTokenPulseStore, type Run } from '../store'
 
 const store = useTokenPulseStore()
 
-/** Chip tooltip: just the timestamp. The scenario used to be listed here too,
- *  but the picker's scenario switch now filters the chips, so every visible
- *  chip already belongs to the selected scenario — repeating it was noise. */
+/** Chip tooltip: the run's note (备注) — the one field that tells two
+ *  same-model runs apart at a glance. Falls back to the timestamp when no
+ *  note has been written, so the tooltip is never empty. */
 function tooltipOf(run: Run): string {
-  return formatStamp(run.createdAt)
+  const note = (run.note || '').trim()
+  return note || formatStamp(run.createdAt)
 }
 
 const props = defineProps<{

@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -46,8 +47,21 @@ type Server struct {
 // the accepted tradeoff of a bounded shutdown.
 const shutdownRunWait = 15 * time.Second
 
-// NewServer creates a new web server
-func NewServer(_ int, dataDir string) (*Server, error) {
+// NewServer creates a new web server. logLevel is the app-wide level from
+// main (flag/env): it picks gin's mode and the GORM SQL-logger mapping so all
+// three logging layers follow one knob.
+func NewServer(_ int, dataDir, logLevel string) (*Server, error) {
+	// Route gin's console output through the unified zap logger and pick the
+	// mode from the same level: debug keeps gin's route dump and verbose
+	// logging, everything else runs in release mode.
+	if strings.EqualFold(logLevel, "debug") {
+		gin.SetMode(gin.DebugMode)
+	} else {
+		gin.SetMode(gin.ReleaseMode)
+	}
+	gin.DefaultWriter = zapWriter{}
+	gin.DefaultErrorWriter = zapWriter{level: "error"}
+
 	s := &Server{
 		router:     gin.Default(), // Gin with Logger and Recovery middleware
 		runners:    make(map[string]*bench.MatrixRunner),
@@ -62,7 +76,7 @@ func NewServer(_ int, dataDir string) (*Server, error) {
 	}
 
 	// Initialize database
-	db, err := database.InitDB(dataDir)
+	db, err := database.InitDB(dataDir, logLevel)
 	if err != nil {
 		return nil, fmt.Errorf("failed to initialize database: %w", err)
 	}
@@ -70,6 +84,26 @@ func NewServer(_ int, dataDir string) (*Server, error) {
 
 	s.setupRoutes()
 	return s, nil
+}
+
+// zapWriter adapts gin's io.Writer console output to the unified zap logger
+// so request and recovery lines carry the app's timestamp/level format
+// instead of gin's bare stdout format.
+type zapWriter struct {
+	level string // "" = info (request lines), "error" = recovery output
+}
+
+func (w zapWriter) Write(p []byte) (int, error) {
+	msg := strings.TrimSpace(string(p))
+	if msg == "" {
+		return len(p), nil
+	}
+	if w.level == "error" {
+		log.GetLogger().Errorf("%s", msg)
+	} else {
+		log.GetLogger().Infof("%s", msg)
+	}
+	return len(p), nil
 }
 
 // Start binds the listener and serves until Shutdown is called (or the

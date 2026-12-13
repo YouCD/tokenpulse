@@ -188,7 +188,15 @@ export function useRunsData(deps: LiveRunDeps) {
     const annot = store.loadAnnotations()
     for (const r of list) {
       const a = annot[r.id]
-      if (a && (a.modelId !== r.backendModelId || a.note)) putAnnotation(r)
+      if (!a) continue
+      // Run values are seeded from the backend, so a localStorage override
+      // that equals the current DB state has already been persisted: pushing
+      // it again on every list reload is exactly the "annotate update without
+      // edits" the user saw. Only push when localStorage still carries
+      // something newer than what the database holds (self-healing: a failed
+      // push retries on the next load until the values converge).
+      if (a.modelId === r.modelId && (a.note || '') === (r.note || '')) continue
+      putAnnotation(r)
     }
   }
   watch(

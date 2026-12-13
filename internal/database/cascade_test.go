@@ -10,7 +10,7 @@ import (
 // Left behind, the id is a dangling reference that renders as an invisible
 // member in the group filter / manager (the orphan-group symptom).
 func TestDeleteRunCascadeStripsGroupRefs(t *testing.T) {
-	if _, err := InitDB(t.TempDir()); err != nil {
+	if _, err := InitDB(t.TempDir(), "info"); err != nil {
 		t.Fatalf("init db: %v", err)
 	}
 
