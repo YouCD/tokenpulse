@@ -43,6 +43,10 @@ export interface LiveState {
   firstErr: boolean
   /** Latest engine status lines (probe / calibration), newest last. */
   statusMsgs: string[]
+  /** Source run id while the live run is a hidden re-measure; null otherwise.
+   *  RecordsPanel keeps showing the source run's table during a re-measure
+   *  and turns the target tier's ↻ into a spinner instead of blanking. */
+  recheckSrc: string | null
 }
 
 export function useLiveRun() {
@@ -71,6 +75,7 @@ export function useLiveRun() {
     sig: null,
     firstErr: false,
     statusMsgs: [],
+    recheckSrc: null,
   })
 
   // Single source of truth for “is a run live”: the local live state every
@@ -97,6 +102,10 @@ export function useLiveRun() {
    *  from the list: drop the placeholder so records fall back to the source
    *  run, whose rows carry the merged numbers. */
   function swapToPersisted(runId: string) {
+    // The re-measure is over by the time we settle: drop the source marker so
+    // the records table falls back to the (merged) source rows and the row
+    // spinners clear.
+    live.value.recheckSrc = null
     const persisted = store.runs.find((r) => r.id === runId)
     if (!persisted) {
       live.value.run = null
@@ -117,6 +126,7 @@ export function useLiveRun() {
    *  reattach), so no leftovers of the previous run leak into the panels. */
   function resetLiveForNewRun() {
     live.value.run = null
+    live.value.recheckSrc = null
     live.value.config = null
     live.value.preview = ''
     live.value.points = []
@@ -457,9 +467,10 @@ export function useLiveRun() {
    *  state and streams its points. On settle the persisted lookup finds no
    *  hidden run, live.value.run becomes null, and records fall back to the
    *  source run — whose rows have just been merged in place by then. */
-  async function attachRecheck(runId: string) {
+  async function attachRecheck(runId: string, src?: string | null) {
     if (live.value.active || liveRunId.value) return
     try {
+      live.value.recheckSrc = src || null
       const res = await fetch(`/api/runs/${runId}`)
       if (!res.ok) throw new Error(`detail ${res.status}`)
       const d = await res.json()

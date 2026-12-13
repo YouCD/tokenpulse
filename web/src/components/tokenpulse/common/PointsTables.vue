@@ -194,7 +194,16 @@
             <!-- 重测入口并入状态列：失败行与带上下文标记的行都给 ↻；
                  run 内只标记不自动重测，run 结束后才开放。 -->
             <el-tooltip
-              v-if="recheckEnabled && (!row.ok || ctxMarked(row))"
+              v-if="recheckingTiers && recheckingTiers.has(tierKey(row))"
+              placement="top"
+              content="此档重测进行中，新读数回填后自动更新"
+            >
+              <span class="recheck-spin">
+                <el-icon><RefreshRight /></el-icon>
+              </span>
+            </el-tooltip>
+            <el-tooltip
+              v-else-if="recheckEnabled && (!row.ok || ctxMarked(row))"
               placement="top"
               content="重测此档（新建单档 run；run 结束后台账已含本轮观测，重测即按完整上下文收敛）"
             >
@@ -250,9 +259,19 @@
           </template>
         </el-table-column>
         <el-table-column prop="err" label="错误信息" align="center" />
-        <el-table-column v-if="recheckEnabled" label="" width="52" align="center">
+        <el-table-column v-if="recheckEnabled || recheckingTiers" label="" width="52" align="center">
           <template #default="{ row }">
             <el-tooltip
+              v-if="recheckingTiers && recheckingTiers.has(tierKey(row))"
+              placement="top"
+              content="此档重测进行中，新读数回填后自动更新"
+            >
+              <span class="recheck-spin">
+                <el-icon><RefreshRight /></el-icon>
+              </span>
+            </el-tooltip>
+            <el-tooltip
+              v-else
               content="重测此档（新建单档 run；run 结束后台账已含本轮观测，重测即按完整上下文收敛）"
               placement="top"
             >
@@ -304,9 +323,16 @@ const props = withDefaults(
     /** 传入非空数组时渲染失败记录表；null/空 = 不渲染。 */
     errorRows?: Row[] | null
     tableClass?: string
+    /** 重测进行中的档位键（"scenario:ctx"）：命中的行把 ↻ 换成旋转图标，
+     *  其余行按钮照常隐藏（重测期间不允许再开新的重测）。null = 无重测。 */
+    recheckingTiers?: Set<string> | null
   }>(),
-  { showScenarioColumn: false, errorRows: null, tableClass: 'live-table' },
+  { showScenarioColumn: false, errorRows: null, tableClass: 'live-table', recheckingTiers: null },
 )
+
+function tierKey(row: Row) {
+  return `${row.scenario}:${row.len}`
+}
 
 const emit = defineEmits<{
   'row-click': [Row]

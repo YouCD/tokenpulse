@@ -1528,6 +1528,24 @@ bold label */
   color: var(--amber);
 }
 
+/* In-place spinner for a tier whose re-measure is live: replaces the ↻ chip
+   (unclickable by construction) until the merged rows land in the table. */
+.recheck-spin {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  color: var(--cyan);
+  animation: tpRecheckSpin 0.9s linear infinite;
+}
+
+@keyframes tpRecheckSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 /* Run-level failed-tier entry: same amber chip with a label. */
 .recheck-failed-btn.el-button {
   height: 26px;

@@ -20,7 +20,7 @@ export interface LiveRunDeps {
    *  timeline, re-subscribes to SSE). */
   reattachRunning: (running: Run, hydrate: (id: string) => Promise<void>) => Promise<void>
   /** Puts the monitor into test state for a hidden re-measure run. */
-  attachRecheck?: (runId: string) => Promise<void>
+  attachRecheck?: (runId: string, src?: string) => Promise<void>
 }
 
 export function useRunsData(deps: LiveRunDeps) {
@@ -352,7 +352,7 @@ export function useRunsData(deps: LiveRunDeps) {
           const data = await res.json()
           if (!res.ok) throw new Error(data?.error || `recheck ${res.status}`)
           ElMessage.success(`校正重测 run 已创建：${data.run_id}`)
-          void deps.attachRecheck?.(data.run_id)
+          void deps.attachRecheck?.(data.run_id, runId)
           void loadRunsFromBackend()
         } catch (e) {
           ElMessage.error(e instanceof Error ? e.message : '校正重测启动失败')
@@ -381,7 +381,7 @@ export function useRunsData(deps: LiveRunDeps) {
           const data = await res.json()
           if (!res.ok) throw new Error(data?.error || `recheck-tier ${res.status}`)
           ElMessage.success(`单档重测 run 已创建：${data.run_id}`)
-          void deps.attachRecheck?.(data.run_id)
+          void deps.attachRecheck?.(data.run_id, runId)
           void loadRunsFromBackend()
         } catch (e) {
           ElMessage.error(e instanceof Error ? e.message : '单档重测启动失败')
@@ -404,7 +404,7 @@ export function useRunsData(deps: LiveRunDeps) {
           const data = await res.json()
           if (!res.ok) throw new Error(data?.error || `recheck-failed ${res.status}`)
           ElMessage.success(`失败档重测 run 已创建：${data.run_id}`)
-          void deps.attachRecheck?.(data.run_id)
+          void deps.attachRecheck?.(data.run_id, runId)
           void loadRunsFromBackend()
         } catch (e) {
           ElMessage.error(e instanceof Error ? e.message : '失败档重测启动失败')

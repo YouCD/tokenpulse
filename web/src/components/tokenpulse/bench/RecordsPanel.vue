@@ -69,6 +69,7 @@
         :rows="table.rows"
         :run-id="recordsRun?.id || ''"
         :recheck-enabled="recheckEnabled"
+        :rechecking-tiers="recheckingTiers"
         @recheck-tier="(p) => $emit('recheck-tier', p)"
         @row-click="(r) => handleRowClick(r)"
       />
@@ -129,9 +130,29 @@ const recheckEnabled = computed(
 // falling back to props.runs[0] would keep showing the previous run's rows
 // while the new one spins up, and after startTest clears live.run they would
 // resurface it entirely. Only idle pages fall back to history.
-const recordsRun = computed<any>(
-  () => props.live.run || (props.live.active ? null : props.runs[0]) || null,
-)
+// … and while a hidden re-measure is live the panel keeps the SOURCE run's
+// rows: swapping in the recheck placeholder's empty rows used to blank the
+// table until the re-measure settled (the records table must never disappear
+// mid re-measure; the target tier's ↻ spins instead — see recheckingTiers).
+const recordsRun = computed<any>(() => {
+  if (props.live.recheckSrc) {
+    return props.runs.find((r) => r.id === props.live.recheckSrc) || props.runs[0] || null
+  }
+  return props.live.run || (props.live.active ? null : props.runs[0]) || null
+})
+
+/** Tiers under a live re-measure: their row ↻ renders as a spinner and stays
+ *  unclickable until the merged rows land in the table. */
+const recheckingTiers = computed<Set<string> | null>(() => {
+  if (!props.live.recheckSrc || !props.live.active) return null
+  const run = props.live.run
+  if (!run) return new Set<string>()
+  const scens = ((run.config?.scenarios?.length ? run.config.scenarios : ['']) as string[])
+  const lens = (run.config?.lengths || []) as number[]
+  const s = new Set<string>()
+  for (const sc of scens) for (const l of lens) s.add(`${sc}:${l}`)
+  return s
+})
 
 /** Distinct scenarios present in the current run. A run spans several when the
  *  user ticked more than one box; the backend emits one point per
@@ -153,7 +174,7 @@ const recordTables = computed(() => {
   // rows would render a single unlabelled table that flips shape as points
   // land. The config is complete from the start, so each scenario gets its
   // titled table (possibly empty until its points arrive).
-  const scens = ((props.live.run as any)?.config?.scenarios || []) as string[]
+  const scens = ((recordsRun.value as any)?.config?.scenarios || []) as string[]
   const list = scens.length > 1 ? scens : recordsScenarios.value
 
   if (list.length <= 1) {
