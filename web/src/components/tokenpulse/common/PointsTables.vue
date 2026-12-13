@@ -9,12 +9,12 @@
       :class="tableClass"
       @row-click="(r: Row) => emit('row-click', r)"
     >
-      <el-table-column v-if="showScenarioColumn" label="场景" width="64" align="center" fixed>
+      <el-table-column v-if="showScenarioColumn" label="场景" min-width="64" align="center" fixed>
         <template #default="{ row }">
           <span class="mono">{{ scenarioShort(row.scenario) }}</span>
         </template>
       </el-table-column>
-      <el-table-column prop="len" label="上下文" width="65" align="center" fixed>
+      <el-table-column prop="len" label="上下文" min-width="65" align="center" fixed>
         <template #default="{ row }">
           <span class="ctx-cell">
             <span class="mono" :title="calibTip(row)" :style="row.calibCpt ? 'cursor: help' : ''">
@@ -43,7 +43,7 @@
           </span>
         </template>
       </el-table-column>
-      <el-table-column prop="rep" label="轮次" width="40" align="center">
+      <el-table-column prop="rep" label="轮次" min-width="40" align="center">
         <template #header>
           <el-tooltip placement="top" :show-after="120">
             <template #content>
@@ -59,7 +59,7 @@
           <span class="mono">{{ roundCount(row) }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="Prompt tok" width="80" align="center">
+      <el-table-column label="Prompt tok" min-width="80" align="center">
         <template #default="{ row }">
           <span class="mono">{{ formatInt(row.promptTokens) }}</span>
         </template>
@@ -68,7 +68,7 @@
            TTFT + 速度（净口径主值，扣 RTT，毛值收悬浮）；Decode 组 =
            净速（空窗校正，带 * 标）/ 均速（原始窗口）/ 净耗时 / 总耗时。 -->
       <el-table-column label="Prefill" align="center">
-        <el-table-column label="TTFT" width="84" align="center">
+        <el-table-column label="TTFT" min-width="84" align="center">
           <template #header>
             <span class="th-dot" style="background: var(--amber)"></span>TTFT(s)
           </template>
@@ -77,7 +77,7 @@
             <span v-else class="faint">—</span>
           </template>
         </el-table-column>
-        <el-table-column width="90" align="center">
+        <el-table-column min-width="90" align="center">
           <template #header>
             <el-tooltip
               placement="top"
@@ -97,7 +97,7 @@
             <span v-else class="faint">—</span>
           </template>
         </el-table-column>
-        <el-table-column width="90" align="center">
+        <el-table-column min-width="90" align="center">
           <template #header>
             <el-tooltip
               placement="top"
@@ -117,7 +117,7 @@
         </el-table-column>
       </el-table-column>
       <el-table-column label="Decode" align="center">
-        <el-table-column width="90" align="center">
+        <el-table-column min-width="90" align="center">
           <template #header>
             <el-tooltip
               placement="top"
@@ -135,7 +135,7 @@
             <span v-else class="faint">—</span>
           </template>
         </el-table-column>
-        <el-table-column width="90" align="center">
+        <el-table-column min-width="90" align="center">
           <template #header>
             <el-tooltip
               placement="top"
@@ -149,7 +149,7 @@
             <span v-else class="faint">—</span>
           </template>
         </el-table-column>
-        <el-table-column width="80" align="center">
+        <el-table-column min-width="80" align="center">
           <template #header>
             <el-tooltip placement="top" content="Decode 净耗时 = 输出 tokens ÷ Decode 净速（校正窗口）">
               净耗时(s)
@@ -162,7 +162,7 @@
             <span v-else class="faint">—</span>
           </template>
         </el-table-column>
-        <el-table-column width="80" align="center">
+        <el-table-column min-width="80" align="center">
           <template #header>
             <el-tooltip
               placement="top"
@@ -177,7 +177,7 @@
           </template>
         </el-table-column>
       </el-table-column>
-      <el-table-column label="输出tok" width="80" align="center">
+      <el-table-column label="输出tok" min-width="80" align="center">
         <template #header>
           <span class="th-dot" style="background: var(--cyan)"></span>输出tok
         </template>
@@ -186,7 +186,7 @@
           <span v-else class="faint">—</span>
         </template>
       </el-table-column>
-      <el-table-column label="状态" width="70" align="center">
+      <el-table-column label="状态" min-width="70" align="center">
         <template #default="{ row }">
           <div class="st-cell">
             <span class="st-dot" :class="row.ok ? 'st-ok' : 'st-err'"></span>

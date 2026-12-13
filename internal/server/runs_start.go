@@ -23,6 +23,7 @@ func (s *Server) startRun(cfg bench.MatrixConfig) string {
 
 	// Create event channel for SSE
 	eventCh := make(chan any, 100)
+	hub := newEventHub()
 
 	// Nanosecond precision: second-precision IDs collide when two runs are
 	// started within the same second (UNIQUE constraint on run_id).
@@ -33,10 +34,10 @@ func (s *Server) startRun(cfg bench.MatrixConfig) string {
 	// Create runner
 	runner := bench.NewMatrixRunner(cfg, eventCh, runID)
 
-	// Store runner and event channel
+	// Store runner and fan-out hub
 	s.mu.Lock()
 	s.runners[runID] = runner
-	s.eventChs[runID] = eventCh
+	s.hubs[runID] = hub
 	s.mu.Unlock()
 
 	// Insert a placeholder row (status "running") so the run is visible in
@@ -70,6 +71,21 @@ func (s *Server) startRun(cfg bench.MatrixConfig) string {
 		cfg.Repeats, cfg.MaxTokens, cfg.Temperature, cfg.TimeoutS, cfg.CacheMode, cfg.ReplyMode, cfg.CorpusDir, cfg.Thinking,
 		bench.PlannedPoints(cfg))
 
+	// Fan the engine's single event channel out to every SSE subscriber: one
+	// goroutine drains it and broadcasts, so concurrent viewers each get the
+	// complete stream instead of splitting events between them. Starts before
+	// the run goroutine so result events (which block until accepted) have a
+	// reader from the first emission; tracked by runWg so shutdown waits for it.
+	s.runWg.Go(func() {
+		for evt := range eventCh {
+			hub.broadcast(evt)
+		}
+		hub.closeHub()
+		s.mu.Lock()
+		delete(s.hubs, runID)
+		s.mu.Unlock()
+	})
+
 	// Start run in background. runWg lets Server.Shutdown wait for this
 	// goroutine to persist results before closing the database.
 	s.runWg.Go(func() {
@@ -100,10 +116,9 @@ func (s *Server) startRun(cfg bench.MatrixConfig) string {
 		}
 		close(eventCh)
 
-		// Clean up runner and event channel
+		// Clean up runner
 		s.mu.Lock()
 		delete(s.runners, runID)
-		delete(s.eventChs, runID)
 		s.mu.Unlock()
 	})
 

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -54,13 +55,32 @@ func setupTestServer(t *testing.T) *Server {
 	router := gin.New()
 
 	server := &Server{
-		router:   router,
-		runners:  make(map[string]*bench.MatrixRunner), // Initialize runners map
-		eventChs: make(map[string]chan any),            // Initialize event channels map
-		dataDir:  "/tmp/test-data",
+		router:  router,
+		runners: make(map[string]*bench.MatrixRunner), // Initialize runners map
+		hubs:    make(map[string]*eventHub),           // Initialize SSE fan-out hubs
+		dataDir: "/tmp/test-data",
 	}
 
 	server.setupRoutes()
+
+	// Tests that POST /api/runs leave a benchmark goroutine running in the
+	// background: it probes the unreachable test gateway with transient
+	// retries and keeps logging for a few seconds. Settle it before the next
+	// test starts — a leftover goroutine logging while the next test's
+	// log.Init re-initializes the global logger is a data race under -race,
+	// and its late DB writes would land in the next test's replaced database.
+	t.Cleanup(func() {
+		done := make(chan struct{})
+		go func() {
+			server.runWg.Wait()
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(15 * time.Second):
+			t.Log("warning: background benchmark runs did not settle within 15s")
+		}
+	})
 
 	return server
 }

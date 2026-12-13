@@ -22,13 +22,13 @@ import (
 
 // Server holds the HTTP server and active runs
 type Server struct {
-	router   *gin.Engine
-	httpSrv  *http.Server                   // nil until Start; exists so Shutdown can drain it
-	runners  map[string]*bench.MatrixRunner // run_id -> runner
-	eventChs map[string]chan any            // run_id -> event channel
-	mu       sync.RWMutex
-	dataDir  string
-	db       *gorm.DB
+	router  *gin.Engine
+	httpSrv *http.Server                   // nil until Start; exists so Shutdown can drain it
+	runners map[string]*bench.MatrixRunner // run_id -> runner
+	hubs    map[string]*eventHub           // run_id -> SSE fan-out hub
+	mu      sync.RWMutex
+	dataDir string
+	db      *gorm.DB
 
 	// runWg tracks the background goroutines that run benchmarks and persist
 	// their results. Graceful shutdown waits on it (bounded) so an interrupted
@@ -65,7 +65,7 @@ func NewServer(_ int, dataDir, logLevel string) (*Server, error) {
 	s := &Server{
 		router:     gin.Default(), // Gin with Logger and Recovery middleware
 		runners:    make(map[string]*bench.MatrixRunner),
-		eventChs:   make(map[string]chan any),
+		hubs:       make(map[string]*eventHub),
 		dataDir:    dataDir,
 		shutdownCh: make(chan struct{}),
 	}
@@ -171,7 +171,8 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		s.mu.RUnlock()
 
 		// 2. Bounded wait for the run goroutines to persist and close their
-		// event channels (which also ends the SSE handlers' loops).
+		// event channels. Each run's broadcaster then drains the channel and
+		// closes its hub, which ends the SSE handlers' loops.
 		done := make(chan struct{})
 		go func() {
 			s.runWg.Wait()
@@ -232,7 +233,6 @@ func (s *Server) setupRoutes() {
 		api.POST("/runs/:run_id/recheck-failed", s.handleRecheckFailed)
 		api.DELETE("/runs/:run_id", s.handleDeleteRun)
 		api.PUT("/runs/:run_id/annotate", s.handleAnnotateRun)
-		api.GET("/events", s.handleEvents)
 		api.GET("/events/:run_id", s.handleRunEvents)
 
 		// Provider CRUD endpoints

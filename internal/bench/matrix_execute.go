@@ -227,20 +227,50 @@ func (mr *MatrixRunner) checkStop() bool {
 // must never crowd results out of the shared channel.
 const previewReserve = 20
 
-// emitEvent sends an event to the SSE channel. Preview events are dropped once
-// the channel is crowded (leaving previewReserve slots for result events);
-// all other events keep the previous non-blocking behavior.
+// emitEvent delivers an event to the run's SSE event channel.
+//
+// Two lossy classes, one guaranteed class:
+//   - tick and preview are high-frequency real-time noise: dropped when the
+//     channel is crowded, with previews additionally yielding their slots to
+//     result events once the channel nears capacity. Clients recompute live
+//     figures from point events, so a lost tick is not a lost measurement.
+//   - everything else (cfg/status/point/stopped/error) is a result the client
+//     must not miss: the send blocks until the channel accepts it. The run's
+//     broadcaster goroutine always drains the channel, so the wait is bounded
+//     in practice; a nil channel means no consumer is attached and the event
+//     is dropped rather than blocking forever.
 func (mr *MatrixRunner) emitEvent(event any) {
-	if evt, ok := event.(map[string]any); ok {
-		if evt["type"] == "preview" && len(mr.eventCh) >= cap(mr.eventCh)-previewReserve {
-			return // drop preview when the channel is crowded
+	if mr.eventCh == nil {
+		return
+	}
+	switch e := event.(type) {
+	case TickEvent:
+		// Ticks arrive as the wire struct, not a map: same lossy policy.
+		select {
+		case mr.eventCh <- e:
+		default: // crowded: drop the tick
+		}
+		return
+	case map[string]any:
+		switch e["type"] {
+		case EventTick:
+			select {
+			case mr.eventCh <- e:
+			default: // crowded: drop the tick
+			}
+			return
+		case "preview":
+			if len(mr.eventCh) >= cap(mr.eventCh)-previewReserve {
+				return // crowded: yield the slot to result events
+			}
+			select {
+			case mr.eventCh <- e:
+			default:
+			}
+			return
 		}
 	}
-	select {
-	case mr.eventCh <- event:
-	default:
-		// Channel full or closed, drop event
-	}
+	mr.eventCh <- event // result event: block until delivered
 }
 
 // emitStatus sends a status message event

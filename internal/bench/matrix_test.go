@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"tokenpulse/internal/models"
 
@@ -388,5 +389,61 @@ func TestMatrixRunnerSortsContextsAscending(t *testing.T) {
 	}
 	if !slices.Equal(cfg.Contexts, []int{131072, 4096, 32768, 1024}) {
 		t.Fatalf("runner mutated caller's contexts: %v", cfg.Contexts)
+	}
+}
+
+// TestEmitEventGuaranteesResultDelivery pins the delivery policy: ticks and
+// previews are lossy under back-pressure, but result events (point/status/…)
+// must never be silently dropped — the send blocks until the channel accepts
+// them. A dropped "point" would leave the client with an incomplete picture
+// of the run, which is exactly what the engine must not do.
+func TestEmitEventGuaranteesResultDelivery(t *testing.T) {
+	ch := make(chan any, 2)
+	mr := &MatrixRunner{eventCh: ch}
+
+	// Fill the channel with ticks; a third tick must be dropped, not block.
+	mr.emitEvent(TickEvent{Phase: "decode"})
+	mr.emitEvent(TickEvent{Phase: "decode"})
+	mr.emitEvent(TickEvent{Phase: "decode"}) // dropped: channel full
+
+	// The result event blocks until a reader drains the channel — prove it
+	// eventually arrives by reading from another goroutine.
+	emitDone := make(chan struct{})
+	go func() {
+		defer close(emitDone)
+		mr.emitEvent(map[string]any{"type": EventPoint})
+	}()
+
+	deadline := time.After(2 * time.Second)
+	var gotPoint bool
+	for !gotPoint {
+		select {
+		case evt := <-ch:
+			if m, ok := evt.(map[string]any); ok && m["type"] == EventPoint {
+				gotPoint = true
+			}
+		case <-deadline:
+			t.Fatal("point event was never delivered — result events must block until accepted")
+		}
+	}
+	<-emitDone
+}
+
+// TestEmitEventNilChannelDrops covers the no-consumer case: a runner built
+// with a nil channel (tests, or an engine wired without SSE) must drop events
+// instead of blocking forever on an unbuffered/nil channel send.
+func TestEmitEventNilChannelDrops(t *testing.T) {
+	mr := &MatrixRunner{} // eventCh == nil
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		mr.emitEvent(map[string]any{"type": EventPoint})
+		mr.emitEvent(TickEvent{Phase: "decode"})
+		mr.emitEvent(map[string]any{"type": "preview"})
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("emitEvent blocked on a nil channel")
 	}
 }

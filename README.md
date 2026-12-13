@@ -146,7 +146,7 @@ make run PORT=9000 DATA=/tmp/tp
 | DELETE | `/api/runs/:run_id` | 删除运行 |
 | POST | `/api/runs/:run_id/stop` | 停止运行 |
 | PUT | `/api/runs/:run_id/annotate` | 更新备注 |
-| GET | `/api/events` · `/api/events/:run_id` | SSE 事件流 |
+| GET | `/api/events/:run_id` | SSE 事件流（多订阅者广播扇出，各自收到完整事件） |
 | GET/POST/PUT/DELETE | `/api/providers[/:id]` | Provider CRUD |
 | POST | `/api/providers/:id/models` | 拉取模型列表 |
 | GET/POST/PUT/DELETE | `/api/groups[/:id]` | 分组 CRUD |

@@ -123,6 +123,12 @@ func (bc *BenchmarkClient) One(ctx context.Context, params RequestParams) (*Requ
 		return result, fmt.Errorf("request failed: %w", err)
 	}
 
+	// With SetDoNotParseResponse(true) resty hands the raw body over and never
+	// closes it: every exit path — including the 4xx/5xx branch below, which
+	// the circuit breaker and overflow detection hit constantly — must close it
+	// or the connection leaks. Registered before any early return.
+	defer func() { _ = resp.RawBody().Close() }()
+
 	if resp.StatusCode() != 200 {
 		body, _ := io.ReadAll(resp.RawBody())
 		result.Err = fmt.Sprintf("HTTP %d: %s", resp.StatusCode(), string(body)[:min(len(body), 200)])
@@ -132,8 +138,6 @@ func (bc *BenchmarkClient) One(ctx context.Context, params RequestParams) (*Requ
 		result.HTTPStatus = resp.StatusCode()
 		return result, fmt.Errorf("%w: %d", ErrUnexpectedHTTPStatus, resp.StatusCode())
 	}
-
-	defer func() { _ = resp.RawBody().Close() }()
 
 	// Parse SSE stream and finalize metrics
 	st, err := bc.consumeStream(ctx, params, startTime, resp.RawBody())

@@ -27,6 +27,18 @@ var (
 )
 
 func main() {
+	// Pin the program name in usage output. The flag package defaults to
+	// os.Args[0], which under `go run` is the cached temp binary path — a
+	// build-cache path leaking into --help — and under a direct exec is
+	// whatever path invoked the binary. Both read better as the product
+	// name, matching the "token-pulse" prefix of --version output.
+	// (CommandLine.Usage routes through the global flag.Usage, so overriding
+	// the variable — not FlagSet.Init — is what actually takes effect.)
+	flag.Usage = func() {
+		fmt.Fprintf(os.Stderr, "Usage of token-pulse:\n")
+		flag.PrintDefaults()
+	}
+
 	var (
 		port     = flag.Int("port", 8081, "Server port")
 		dataDir  = flag.String("data", "./data", "Data directory for SQLite database")
