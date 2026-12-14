@@ -33,6 +33,7 @@
           :metric="props.ui.metric"
           :scenario="scenarioFilter"
           @export="exportComparison"
+          @update-metric="$emit('update-metric', $event)"
         />
         <CompareAnnotPanel :compare-runs="compareRuns" />
       </template>

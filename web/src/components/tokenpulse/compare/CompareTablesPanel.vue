@@ -60,6 +60,22 @@
               >{{ metricMeta.label }}（{{ metricMeta.unitLabel }}）</em
             ></span
           >
+          <span class="spacer"></span>
+          <!-- Metric switch living with the table itself: the per-length
+               pivot used to follow the chart panel's radio only, so from the
+               table's side a prefill comparison looked absent until the user
+               happened to notice the switcher far above. Same ui.metric as
+               the chart (single source of truth), so the two never diverge. -->
+          <el-radio-group
+            :model-value="props.metric"
+            size="small"
+            @update:model-value="(v: any) => $emit('update-metric', v)"
+          >
+            <el-radio-button value="decTps">Decode 速度</el-radio-button>
+            <el-radio-button value="ttft">TTFT</el-radio-button>
+            <el-radio-button value="pfillTps">Prefill 速度</el-radio-button>
+            <el-radio-button value="total">总耗时</el-radio-button>
+          </el-radio-group>
         </div>
         <div class="pivot-scroll">
         <table class="pivot">
@@ -118,6 +134,7 @@ const scenarioLabel = computed(() => (props.scenario ? scenarioShort(props.scena
 
 defineEmits<{
   export: []
+  'update-metric': [string]
 }>()
 
 const metricMeta = computed(() => {
