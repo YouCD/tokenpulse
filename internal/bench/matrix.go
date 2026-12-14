@@ -141,12 +141,14 @@ type MatrixRunner struct {
 	// dens is the cross-run persisted density ledger (piecewise anchors per
 	// tokenizer caliber); nil when no store is configured.
 	dens *DensityLedger
-	// contFlagsLocked is set by probeContinuationFlags when the gateway
-	// rejects the continuation params; written before iterateMatrix starts
-	// and read afterwards on request goroutines — no synchronisation needed.
-	contFlagsLocked bool
+	// contFlagsLocked is set by probeContinuationFlags when the gateway rejects
+	// the continuation params, keyed by model: gateways and models differ in
+	// param support, so one model's rejection must not lock another's. Written
+	// before iterateMatrix starts and read afterwards on request goroutines —
+	// no synchronisation needed. A nil map reads as false (no lock).
+	contFlagsLocked map[string]bool
 	// thinkingLocked mirrors contFlagsLocked for the thinking params.
-	thinkingLocked bool
+	thinkingLocked map[string]bool
 }
 
 // NewMatrixRunner creates a new matrix runner.
@@ -242,18 +244,22 @@ func (mr *MatrixRunner) Run(ctx context.Context) (*MatrixResult, error) {
 	}
 	if mr.cfg.Thinking == "enabled" || mr.cfg.Thinking == "disabled" {
 		mr.probeThinkingParam(ctx)
+	}
 
-		// Pre-matrix density probe (LLM-SPEED ADR-0005): one short, low-output
-		// request per (model, scenario) while the ledger is still empty — it
-		// doubles as server warm-up and seeds the chars-per-token ledger, so the
-		// first measured point is already built on the calibrated coefficient.
-		for _, model := range mr.cfg.Models {
-			for _, scenario := range mr.cfg.Scenarios {
-				if _, ok := mr.calibs[scenario]; ok {
-					continue
-				}
-				mr.probeDensity(ctx, model, scenario)
+	// Pre-matrix density probe (LLM-SPEED ADR-0005): one short, low-output
+	// request per (model, scenario) while the ledger is still empty — it
+	// doubles as server warm-up and seeds the chars-per-token ledger, so the
+	// first measured point is already built on the calibrated coefficient.
+	// Runs for EVERY thinking mode: density calibration is independent of the
+	// thinking params, and gating it behind them meant thinking=auto runs fell
+	// back to the scenario prior (a guess) for their first point instead of a
+	// measured density.
+	for _, model := range mr.cfg.Models {
+		for _, scenario := range mr.cfg.Scenarios {
+			if _, ok := mr.calibs[scenario]; ok {
+				continue
 			}
+			mr.probeDensity(ctx, model, scenario)
 		}
 	}
 

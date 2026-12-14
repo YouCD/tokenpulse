@@ -29,7 +29,7 @@ func TierChars(pairs [][2]float64, target int) (int, bool) {
 	if target <= 0 || len(pairs) == 0 {
 		return 0, false
 	}
-	ok := func(next float64) (int, bool) {
+	valid := func(next float64) (int, bool) {
 		if next >= minChars && next <= maxChars {
 			return int(next), true
 		}
@@ -57,11 +57,15 @@ func TierChars(pairs [][2]float64, target int) (int, bool) {
 	sorted := dedup
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i][0] < sorted[j][0] })
 	// finish applies the repeat-build guard to every prediction path.
-	finish := func(next float64) (int, bool) { return ok(probeGuard(next, dedup, target)) }
+	finish := func(next float64) (int, bool) { return valid(probeGuard(next, dedup, target)) }
 	if len(sorted) >= 2 {
 		c1, t1 := sorted[len(sorted)-2][0], sorted[len(sorted)-2][1]
 		c2, t2 := sorted[len(sorted)-1][0], sorted[len(sorted)-1][1]
-		if c2 > c1 && c2 > 0 && t1 > 0 && t2 > 0 && t2 != t1 {
+		// t2 > t1 (not just !=): a token regression between the two deepest
+		// builds (more chars, fewer tokens — caliber drift) would make the
+		// marginal negative and invert the correction. Require an increasing
+		// slope; a regressed pair falls through to the multiplicative anchor.
+		if c2 > c1 && c2 > 0 && t1 > 0 && t2 > 0 && t2 > t1 {
 			// Marginal chars-per-token of the bracketing segment, used UNCLAMPED.
 			// The filler corpus is token-dense: adding chars adds tokens at ~1.8-2.2
 			// chars/token, far below either point's average density (3.0-3.7). An

@@ -138,7 +138,17 @@ const recordsRun = computed<any>(() => {
   if (props.live.recheckSrc) {
     return props.runs.find((r) => r.id === props.live.recheckSrc) || props.runs[0] || null
   }
-  return props.live.run || (props.live.active ? null : props.runs[0]) || null
+  // A live run that has been deleted from the persisted list (e.g. in the
+  // results view) must not keep owning the panel: `live.run` is an in-memory
+  // SSE object that survives deletion, so without this check the bench would
+  // keep rendering the removed run's rows. Fall back to history instead.
+  const lr = props.live.run
+  // An active run owns the panel even before it appears in the persisted list
+  // (the in-session run isn't refetched into props.runs until it settles), so
+  // membership alone would blank the tables mid-run. Deleted runs are not
+  // active and not persisted, so they still fall through to history.
+  const liveAlive = !!lr && (props.live.active || props.runs.some((r) => r.id === lr.id))
+  return (liveAlive ? lr : null) || (props.live.active ? null : props.runs[0]) || null
 })
 
 /** Tiers under a live re-measure: their row ↻ renders as a spinner and stays

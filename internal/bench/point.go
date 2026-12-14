@@ -14,10 +14,12 @@ import (
 )
 
 // overflowReportedPattern matches the gateway's own count of our prompt in a
-// context-overflow rejection ("your prompt contains 169899 input tokens"):
-// the 400 body is a free measurement of what the construction actually
+// context-overflow rejection, across the wordings seen in the wild:
+// "your prompt contains 169899 input tokens" and
+// "request (168470 tokens) exceeds the available context size (163840 tokens)".
+// The 400 body is a free measurement of what the construction actually
 // produced, which the rescale retry turns into a converged tier.
-var overflowReportedPattern = regexp.MustCompile(`your prompt contains (\d+) input tokens`)
+var overflowReportedPattern = regexp.MustCompile(`(?:your prompt contains |request \()(\d+)(?: input tokens| tokens)`)
 
 // parseOverflowReport extracts (cap, reported tokens) from the first request
 // error that is a context-overflow rejection; ok is false when no request
@@ -300,9 +302,9 @@ func (mr *MatrixRunner) runPointOnce(ctx context.Context, model, scenario string
 					MaxTokens:       mr.cfg.MaxTokens,
 					Temperature:     mr.cfg.Temperature,
 					ReplyMode:       mr.cfg.ReplyMode,
-					ContFlagsLocked: mr.contFlagsLocked,
+					ContFlagsLocked: mr.contFlagsLocked[model],
 					Thinking:        mr.cfg.Thinking,
-					ThinkingLocked:  mr.thinkingLocked,
+					ThinkingLocked:  mr.thinkingLocked[model],
 					Scenario:        scenario,
 					Ctx:             ctxTier,
 					Conc:            conc,
@@ -384,6 +386,30 @@ func (mr *MatrixRunner) runPointOnce(ctx context.Context, model, scenario string
 				"cap":             capTok,
 			},
 			IsRetryable: false,
+		}
+	}
+
+	// Soft-overflow mark (HTTP 200 + "prompt too long" placeholder): the gateway
+	// never rejected the oversized prompt with a 400, so there is no server-reported
+	// token count to feed the ledger — but the reply is not a real prefill
+	// measurement either. The request already failed in One() (ErrSoftCtxOverflow),
+	// so AllOK is false; tag it with the dedicated soft_overflow anomaly (models
+	// reserved this type for exactly the "200 + placeholder" case) so the row is
+	// never mistaken for a converged fast reading. Keyed on the stable prefix
+	// one.go writes into Err.
+	if overflowAnom == nil {
+		for _, r := range reqResults {
+			if r != nil && strings.Contains(r.Err, "context overflow (soft)") {
+				mr.emitStatus("软超限：网关以占位串（HTTP 200）而非 400 拒绝超长 prompt，已标记、不计入测量")
+				overflowAnom = &AnomalyInfo{
+					Type:     AnomalySoftOverflow,
+					Label:    AnomalyLabel[AnomalySoftOverflow],
+					Message:  "网关对超长 prompt 回了 HTTP 200 + 'prompt too long' 占位串（软超限），并未真正执行 prefill；本行读数无效，仅标记不自动重测",
+					Severity: "warning",
+					IsRetryable: false,
+				}
+				break
+			}
 		}
 	}
 
@@ -469,8 +495,9 @@ func (mr *MatrixRunner) runPointOnce(ctx context.Context, model, scenario string
 	if a := mr.detector.CheckCtxShort(ctxTier, reqResults); a != nil {
 		point.Anomalies = append(point.Anomalies, *a)
 	}
-	// Overflow provenance: the hard 400 is marked, not retried; the tag must stay
-	// visible so the row is never mistaken for a converged measurement.
+	// Overflow provenance: the hard 400 (ctx_overflow) or soft 200+placeholder
+	// (soft_overflow) is marked, not retried; the tag must stay visible so the
+	// row is never mistaken for a converged measurement.
 	if overflowAnom != nil {
 		point.Anomalies = append(point.Anomalies, *overflowAnom)
 	}

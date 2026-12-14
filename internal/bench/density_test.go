@@ -1,6 +1,7 @@
 package bench
 
 import (
+	"errors"
 	"sync"
 	"testing"
 )
@@ -106,6 +107,53 @@ func TestLedgerInterpBrackets(t *testing.T) {
 	}
 }
 
+// TestLedgerInterpDownwardWithinTolerance pins the #7 deep fix: a target just
+// below the smallest anchor gets a multiplicative-anchor estimate (locally
+// constant density) instead of refusing and falling back to the prior. Far-below
+// targets still refuse (the +89.7% incident guard).
+func TestLedgerInterpDownwardWithinTolerance(t *testing.T) {
+	anchors := [][2]float64{{3000, 2000}, {6000, 4200}, {9000, 6200}}
+	// 1950 is 2.5% below the min anchor (2000), within ledgerDownExtrapTol 0.95:
+	// multiplicative anchor 3000 * 1950/2000 = 2925.
+	if got, want := ledgerInterp(anchors, 1950, 1.5), 2925; got != want {
+		t.Errorf("downward within tolerance = %d, want %d", got, want)
+	}
+	// The creative regression shape: min anchor 131219, target 131072 (0.11%
+	// below) → 162702 * 131072/131219 ≈ 162520, not the prior fallback.
+	creative := [][2]float64{{162702, 131219}, {196430, 158237}}
+	if got := ledgerInterp(creative, 131072, 1.5); got < 160000 || got > 165000 {
+		t.Errorf("creative downward interp = %d, want ≈162520", got)
+	}
+	// 1500 is 25% below the min anchor (2000), outside the tolerance: refuse.
+	if got := ledgerInterp(anchors, 1500, 1.5); got != 0 {
+		t.Errorf("downward beyond tolerance should refuse, got %d", got)
+	}
+	// Exactly at the min anchor: multiplicative anchor collapses to minChars.
+	if got, want := ledgerInterp(anchors, 2000, 1.5), 3000; got != want {
+		t.Errorf("at min anchor = %d, want %d", got, want)
+	}
+}
+
+// TestNeedCharsDownwardWithinTolerance verifies the needChars guard relaxation:
+// a target within ledgerDownExtrapTol of the smallest anchor is answered via the
+// multiplicative anchor instead of being skipped (which would fall back to prior).
+func TestNeedCharsDownwardWithinTolerance(t *testing.T) {
+	docs := LoadCorpus("", "creative", 1<<30)
+	store := &fakeDensityStore{rows: map[string][]DensityObs{}}
+	d := NewDensityLedger(store)
+	d.note("m1", "creative", docs, 162702, 131219, 0, "gw-a")
+	d.note("m1", "creative", docs, 196430, 158237, 0, "gw-a")
+	// Target 131072 is 0.11% below the min anchor (131219): within tolerance,
+	// needChars answers ≈162520 instead of refusing.
+	if n, ok := d.needChars("m1", "creative", docs, 131072, 1.5); !ok || n < 160000 || n > 165000 {
+		t.Fatalf("needChars downward within tolerance = %d/%v, want ≈162520", n, ok)
+	}
+	// Target 100000 is 24% below the min anchor: outside tolerance, refuse.
+	if n, ok := d.needChars("m1", "creative", docs, 100000, 1.5); ok {
+		t.Fatalf("needChars far below should refuse, got %d", n)
+	}
+}
+
 func TestDensityLedgerAppendOnly(t *testing.T) {
 	docs := LoadCorpus("", "creative", 1<<30)
 	store := &fakeDensityStore{rows: map[string][]DensityObs{}}
@@ -136,5 +184,68 @@ func TestDensityLedgerAppendOnly(t *testing.T) {
 	}
 	if subs := d3.Subs("m1", "creative", docs); len(subs) != 1 || len(subs[0].Anchors) != 3 {
 		t.Errorf("materialization should merge to 3 anchors in one sub-table, got %+v", subs)
+	}
+}
+
+// A regressed reading near an existing anchor must NOT net-delete that anchor.
+// Old bug: the merge dropped (5200,1450) as a near point, then the monotonic
+// filter dropped the new (5210,1395) (1395 <= 1400), losing BOTH anchors.
+func TestLedgerAddRejectedObservationKeepsHistory(t *testing.T) {
+	anchors := [][2]float64{{5000, 1400}, {5200, 1450}}
+	got := ledgerAdd(anchors, 5210, 1395)
+	if len(got) != 2 || got[0] != ([2]float64{5000, 1400}) || got[1] != ([2]float64{5200, 1450}) {
+		t.Errorf("rejected observation must keep history untouched, got %v", got)
+	}
+	// A monotonic reading near the same anchor still merges (new wins).
+	got2 := ledgerAdd(anchors, 5210, 1500)
+	if len(got2) != 2 || got2[1] != ([2]float64{5210, 1500}) {
+		t.Errorf("monotonic near point should replace neighbour, got %v", got2)
+	}
+}
+
+// Corrupt persisted rows (non-positive chars/real, density outside the clamp)
+// must be skipped before folding, so they never occupy a sub-table LRU slot.
+func TestLoadLockedSkipsCorruptRows(t *testing.T) {
+	store := &fakeDensityStore{rows: map[string][]DensityObs{"k": {
+		{Chars: 3000, Real: 2000, Dens: 1.5}, // valid
+		{Chars: -5, Real: 100, Dens: 1.5},    // corrupt: negative chars
+		{Chars: 4000, Real: 0, Dens: 1.5},    // corrupt: zero real
+		{Chars: 5000, Real: 1000, Dens: 99},  // corrupt: density out of clamp
+	}}}
+	d := NewDensityLedger(store)
+	subs, ok := d.loadLocked("k")
+	if !ok {
+		t.Fatal("load should succeed (store returns no error)")
+	}
+	if len(subs) != 1 || len(subs[0].Anchors) != 1 {
+		t.Errorf("corrupt rows should be skipped, got %+v", subs)
+	}
+}
+
+type errDensityStore struct {
+	fakeDensityStore
+	err error
+}
+
+func (e *errDensityStore) LoadRaw(key string) ([]DensityObs, error) {
+	if e.err != nil {
+		return nil, e.err
+	}
+	return e.fakeDensityStore.LoadRaw(key)
+}
+
+// A store error must not be cached as an empty view (which would serve "no
+// history" for the rest of the run); the next access retries.
+func TestLoadLockedErrorNotCached(t *testing.T) {
+	store := &errDensityStore{err: errors.New("boom")}
+	d := NewDensityLedger(store)
+	if subs, ok := d.loadLocked("k"); ok || len(subs) != 0 {
+		t.Errorf("failed load should report failure and empty subs, got %v/%v", subs, ok)
+	}
+	// Recover the store: a retry must now load (the empty view was not cached).
+	store.err = nil
+	store.rows = map[string][]DensityObs{"k": {{Chars: 3000, Real: 2000, Dens: 1.5}}}
+	if subs, ok := d.loadLocked("k"); !ok || len(subs) != 1 {
+		t.Errorf("retry after recovery should load, got %v/%v", subs, ok)
 	}
 }

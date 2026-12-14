@@ -24,6 +24,13 @@
           {{ currentProvider.kind === 'sim' ? '模拟引擎就绪' : currentProvider.name }}
         </el-tag>
         <span class="spacer"></span>
+        <el-tooltip
+          v-if="live.recheckSrc"
+          :content="`源 run ${live.recheckSrc} · 结果就地并回`"
+          placement="top"
+        >
+          <el-tag type="warning" size="small">重测中</el-tag>
+        </el-tooltip>
         <el-tag :type="phaseType" size="small">{{ phaseText }}</el-tag>
       </div>
     </template>

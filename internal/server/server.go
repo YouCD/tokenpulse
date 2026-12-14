@@ -231,6 +231,7 @@ func (s *Server) setupRoutes() {
 		api.POST("/runs/:run_id/recheck-deviation", s.handleRecheckDeviation)
 		api.POST("/runs/:run_id/recheck-tier", s.handleRecheckTier)
 		api.POST("/runs/:run_id/recheck-failed", s.handleRecheckFailed)
+		api.GET("/rechecks/active", s.handleActiveRechecks)
 		api.DELETE("/runs/:run_id", s.handleDeleteRun)
 		api.PUT("/runs/:run_id/annotate", s.handleAnnotateRun)
 		api.GET("/events/:run_id", s.handleRunEvents)

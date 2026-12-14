@@ -3,9 +3,12 @@ package bench
 import (
 	"crypto/sha1"
 	"encoding/hex"
-	"strings"
+	"io"
+	"sort"
 	"sync"
 	"time"
+
+	"github.com/youcd/toolkit/log"
 )
 
 // Cross-run persisted density ledger (LLM-SPEED density-ledger v2, ported to
@@ -27,6 +30,13 @@ const (
 	DensityLedgerTol          = 0.05 // sub-table attribution tolerance
 	DensityLedgerMaxSubtables = 3    // sub-tables per key, LRU evicted
 	DensityLedgerCoverRatio   = 1.25 // tier up to 1.25× max anchor still covered
+	// ledgerDownExtrapTol allows a multiplicative-anchor estimate when the target
+	// sits just BELOW the smallest anchor (target >= minTok*tol). Tight on
+	// purpose: large downward extrapolation once produced a +89.7% deviation, so
+	// beyond this tolerance ledgerInterp still refuses and the caller falls back
+	// to the prior; inside it density is treated as locally constant
+	// (chars ≈ minChars * target / minTokens).
+	ledgerDownExtrapTol = 0.95
 )
 
 // DensitySub is one tokenizer caliber's piecewise density table.
@@ -82,8 +92,19 @@ func corpusFP(docs []string) string {
 	if len(docs) == 0 {
 		return ""
 	}
-	sum := sha1.Sum([]byte(strings.Join(docs, "\x00")))
-	return hex.EncodeToString(sum[:])[:12]
+	// Feed the hash doc-by-doc instead of Join-ing the whole corpus into one
+	// allocation: the fingerprint byte sequence (and therefore the value) is
+	// identical to strings.Join(docs, "\x00"), so existing ledger keys stay
+	// valid, but the hot path no longer copies every corpus on each call.
+	h := sha1.New()
+	for i, d := range docs {
+		if i > 0 {
+			h.Write([]byte{0})
+		}
+		io.WriteString(h, d)
+	}
+	sum := h.Sum(nil)
+	return hex.EncodeToString(sum)[:12]
 }
 
 func ledgerKey(model, scenario, fp string) string {
@@ -124,7 +145,14 @@ func (d *DensityLedger) note(model, scenario string, docs []string, needChars, p
 		Tier: tier,
 	}
 	_ = d.store.Append(key, obs)
-	d.subs[key] = ledgerNoteInto(d.loadLocked(key), obs.Chars, obs.Real, obs.Dens, source, now)
+	subs, ok := d.loadLocked(key)
+	if !ok {
+		// The store load failed: the observation is persisted (the source of
+		// truth), but do not cache a history-less view — the next access
+		// retries the load instead of serving an empty ledger all run.
+		return
+	}
+	d.subs[key] = ledgerNoteInto(subs, obs.Chars, obs.Real, obs.Dens, source, now)
 }
 
 // Subs returns the materialized sub-tables for a key (diagnostics/tests).
@@ -138,22 +166,43 @@ func (d *DensityLedger) Subs(model, scenario string, docs []string) []DensitySub
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.loadLocked(ledgerKey(model, scenario, fp))
+	subs, _ := d.loadLocked(ledgerKey(model, scenario, fp))
+	// Deep-copy: the cached view must not be mutable (or raceable) through the
+	// slice handed to diagnostics/tests.
+	out := make([]DensitySub, len(subs))
+	for i, s := range subs {
+		out[i] = s
+		out[i].Anchors = append([][2]float64(nil), s.Anchors...)
+	}
+	return out
 }
 
-func (d *DensityLedger) loadLocked(key string) []DensitySub {
+// loadLocked materializes a key's sub-tables from the store (lazy, cached).
+// The bool reports whether the view loaded successfully: on a store error
+// nothing is cached, so the next access retries instead of serving a silently
+// empty ledger for the rest of the run (the old code cached the empty result
+// and never logged, so a transient SQLite error looked like "no history").
+func (d *DensityLedger) loadLocked(key string) ([]DensitySub, bool) {
 	if subs, ok := d.subs[key]; ok {
-		return subs
+		return subs, true
 	}
 	rows, err := d.store.LoadRaw(key)
+	if err != nil {
+		log.GetLogger().Warnf("density ledger: load %s failed (%v); retrying on next access", key, err)
+		return []DensitySub{}, false
+	}
 	subs := []DensitySub{}
-	if err == nil {
-		for _, o := range rows {
-			subs = ledgerNoteInto(subs, o.Chars, o.Real, o.Dens, o.Source, o.Seen)
+	for _, o := range rows {
+		// Validate before folding: a corrupt row (non-positive chars/real, or
+		// density outside the clamp) must not occupy a sub-table LRU slot —
+		// ledgerPick would create one before ledgerAdd rejects the row.
+		if o.Chars <= 0 || o.Real <= 0 || !(o.Dens >= 0.3 && o.Dens <= 20) {
+			continue
 		}
+		subs = ledgerNoteInto(subs, o.Chars, o.Real, o.Dens, o.Source, o.Seen)
 	}
 	d.subs[key] = subs
-	return subs
+	return subs, true
 }
 
 // needChars answers the piecewise-linear sizing question: how many filler
@@ -171,18 +220,41 @@ func (d *DensityLedger) needChars(model, scenario string, docs []string, target 
 	key := ledgerKey(model, scenario, fp)
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	subs, _ := d.loadLocked(key)
 	var best *DensitySub
-	subs := d.loadLocked(key)
+	bestMatch := false
 	for i := range subs {
 		s := &subs[i]
 		if len(s.Anchors) == 0 {
 			continue
 		}
+		minTok := s.Anchors[0][1]
 		maxTok := s.Anchors[len(s.Anchors)-1][1]
-		if float64(target) > maxTok*DensityLedgerCoverRatio {
+		// Only tables that can actually answer: ledgerInterp refuses targets far
+		// below the smallest anchor (downward extrapolation beyond
+		// ledgerDownExtrapTol) and the coverage ratio caps the top. A table whose
+		// minTok is far above the target returns 0 even when a sparser table
+		// could interpolate it; within the tolerance the multiplicative anchor
+		// answers instead of falling back to the prior.
+		if float64(target) < minTok*ledgerDownExtrapTol || float64(target) > maxTok*DensityLedgerCoverRatio {
 			continue
 		}
-		if best == nil || len(s.Anchors) > len(best.Anchors) {
+		// Prefer the table whose caliber density matches the in-run estimate
+		// (the fallback coefficient); a density split across sub-tables otherwise
+		// lets an anchor-rich wrong-caliber table win on count alone.
+		match := fallback > 0 && abs(s.Density-fallback)/fallback <= DensityLedgerTol
+		if best == nil {
+			best, bestMatch = s, match
+			continue
+		}
+		if match != bestMatch {
+			if match {
+				best, bestMatch = s, match
+			}
+			continue
+		}
+		if len(s.Anchors) > len(best.Anchors) ||
+			(len(s.Anchors) == len(best.Anchors) && s.Seen > best.Seen) {
 			best = s
 		}
 	}
@@ -263,18 +335,28 @@ func ledgerAdd(anchors [][2]float64, chars, real float64) [][2]float64 {
 		}
 	}
 	pts = append(pts, [2]float64{chars, real})
-	// char-ascending sort
-	for i := 1; i < len(pts); i++ {
-		for j := i; j > 0 && pts[j][0] < pts[j-1][0]; j-- {
-			pts[j], pts[j-1] = pts[j-1], pts[j]
-		}
-	}
+	sort.Slice(pts, func(i, j int) bool { return pts[i][0] < pts[j][0] })
 	mono := make([][2]float64, 0, len(pts))
 	for _, p := range pts {
 		if len(mono) > 0 && p[1] <= mono[len(mono)-1][1] {
 			continue
 		}
 		mono = append(mono, p)
+	}
+	// The new observation must survive the monotonic filter. If it regresses
+	// against its neighbours it is dropped — but the merge above already
+	// removed those neighbours, so committing anyway would net-delete history
+	// (old bug: (5000,1400),(5200,1450) + rejected (5210,1395) lost BOTH 5200
+	// anchors). On rejection, keep the pre-existing anchors untouched.
+	survived := false
+	for _, p := range mono {
+		if p[0] == chars && p[1] == real {
+			survived = true
+			break
+		}
+	}
+	if !survived {
+		return anchors
 	}
 	if len(mono) > DensityLedgerMaxPoints {
 		step := float64(len(mono)) / DensityLedgerMaxPoints
@@ -308,6 +390,14 @@ func ledgerInterp(anchors [][2]float64, target int, fallback float64) int {
 	}
 	t := float64(target)
 	if t <= anchors[0][1] {
+		// Below the smallest anchor: allow a multiplicative-anchor estimate only
+		// within ledgerDownExtrapTol (locally constant density); refuse larger
+		// downward extrapolation (the +89.7% incident guard). The creative
+		// regression case: target 131072 vs min anchor 131219 (0.11% below) now
+		// gets 162702*131072/131219 ≈ 162520 chars instead of the prior.
+		if anchors[0][1] > 0 && anchors[0][0] > 0 && t >= anchors[0][1]*ledgerDownExtrapTol {
+			return int(anchors[0][0] * t / anchors[0][1] + 0.5)
+		}
 		return 0
 	}
 	for i := 0; i+1 < len(anchors); i++ {

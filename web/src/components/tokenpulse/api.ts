@@ -152,6 +152,7 @@ export interface StartRunRequest {
   thinking: string
   gateway_url: string
   api_key: string
+  auto_recheck?: boolean
 }
 
 export interface ApiRunGroup {
@@ -593,5 +594,7 @@ export function convertStartRunRequest(sel: any, provider: any): StartRunRequest
     thinking: sel.thinking || 'auto',
     gateway_url: provider.baseUrl,
     api_key: provider.apiKey || '',
+    // Server drives the corrected re-measure chain once this run settles.
+    auto_recheck: !!sel.autoRecheck,
   }
 }

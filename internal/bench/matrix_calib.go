@@ -37,6 +37,9 @@ const (
 	// cptCalibWeightCap caps the blended weight so recent observations keep
 	// influence when corpus density drifts.
 	cptCalibWeightCap = 65536.0
+	// cptFallbackPrior is the last-resort chars-per-token when a scenario has
+	// no prior and nothing has been learned yet.
+	cptFallbackPrior = 4.0
 )
 
 // cptFor returns the chars-per-token to size a tier's filler with: the
@@ -87,7 +90,7 @@ func (mr *MatrixRunner) cptAndSrc(scenario string) (float64, string) {
 	if sc, ok := scenarioDefs[scenario]; ok && sc.InCpt > 0 {
 		return sc.InCpt, "prior"
 	}
-	return 4.0, "prior"
+	return cptFallbackPrior, "prior"
 }
 
 // observeCpt folds one measured point into the scenario ledger and reports
@@ -176,7 +179,7 @@ func (mr *MatrixRunner) probeDensity(ctx context.Context, model, scenario string
 	}
 	prior := sc.InCpt
 	if prior <= 0 {
-		prior = 4.0
+		prior = cptFallbackPrior
 	}
 	msgs, probeNeed := buildMessages(scenario, probeCtxTokens, "bench-probe", mr.cfg.ReplyMode,
 		mr.corpus[scenario], cptSizing{cpt: prior}, probeMaxTokens, 1)
@@ -194,8 +197,21 @@ func (mr *MatrixRunner) probeDensity(ctx context.Context, model, scenario string
 		Quiet:     true,
 	})
 	if err != nil || res == nil || res.Err != "" || res.PromptTokens <= 0 {
-		log.GetLogger().Warnf("run %s: density probe %s/%s failed (%v), keeping scenario prior",
-			mr.results.RunID, model, scenario, err)
+		// Report WHY the probe failed: a server-side rejection (res.Err) with a
+		// nil transport error used to log "(<nil>)", hiding the real reason.
+		var reason string
+		switch {
+		case err != nil:
+			reason = err.Error()
+		case res == nil:
+			reason = "nil response"
+		case res.Err != "":
+			reason = fmt.Sprintf("server error %q (HTTP %d)", res.Err, res.HTTPStatus)
+		default:
+			reason = fmt.Sprintf("no prompt_tokens (HTTP %d)", res.HTTPStatus)
+		}
+		log.GetLogger().Warnf("run %s: density probe %s/%s failed (%s), keeping scenario prior",
+			mr.results.RunID, model, scenario, reason)
 		return
 	}
 	mr.observeCpt(model, scenario, chars, probeNeed, res.PromptTokens, 0)
@@ -209,63 +225,98 @@ func (mr *MatrixRunner) probeDensity(ctx context.Context, model, scenario string
 }
 
 // calibSnapshot freezes a scenario's ledger entry so the repeats of one point
-// construct byte-identical prompts (LLM-SPEED _calib_snapshot).
-func (mr *MatrixRunner) calibSnapshot(scenario string) (float64, float64) {
+// construct byte-identical prompts (LLM-SPEED _calib_snapshot). The WHOLE
+// cptCalib is copied, not just (val, w): sizing() reads anchorChars/
+// anchorTokens/marg for nested-prefix construction and cptAndSrc reads src,
+// so snapshotting only (val, w) would make rep>0 construct different bytes
+// than rep0 (the anchor/marg vanish) and mislabel the provenance as "run".
+func (mr *MatrixRunner) calibSnapshot(scenario string) *cptCalib {
 	if c, ok := mr.calibs[scenario]; ok {
-		return c.val, c.w
+		cp := *c
+		return &cp
 	}
-	return 0, 0
+	return nil
 }
 
-// calibRestore rewinds the ledger to a snapshot; a (0,0) snapshot removes the
-// entry so the next cptFor falls back to the scenario prior.
-func (mr *MatrixRunner) calibRestore(scenario string, val, w float64) {
-	if val <= 0 {
+// calibRestore rewinds the ledger to a snapshot; a nil (or unlearned) snapshot
+// removes the entry so the next cptFor falls back to the scenario prior.
+func (mr *MatrixRunner) calibRestore(scenario string, snap *cptCalib) {
+	if snap == nil || snap.val <= 0 {
 		delete(mr.calibs, scenario)
 		return
 	}
-	mr.calibs[scenario] = &cptCalib{val: val, w: w}
+	cp := *snap
+	mr.calibs[scenario] = &cp
+}
+
+// isParamRejection reports whether an HTTP status from a capability probe means
+// the gateway rejected the parameter (as opposed to a transport/route failure).
+// 400 (bad request) and 422 (unprocessable) both signal "this param is not
+// supported". 404 is deliberately EXCLUDED: it means the route/model was not
+// found, which says nothing about param support, and locking on it would
+// wrongly disable echo/thinking for the whole run.
+func isParamRejection(status int) bool {
+	return status == 400 || status == 422
 }
 
 // probeContinuationFlags checks once whether the gateway accepts the echo-mode
-// continuation params; on HTTP 400 the flags are locked off so the rest of the
-// run falls back to the closed-turn prefill form (what LLM-SPEED effectively
-// measures on such gateways).
+// continuation params; on a param rejection (400/422) the flags are locked off
+// so the rest of the run falls back to the closed-turn prefill form (what
+// LLM-SPEED effectively measures on such gateways).
 func (mr *MatrixRunner) probeContinuationFlags(ctx context.Context) {
 	if len(mr.cfg.Models) == 0 {
 		return
 	}
-	res, _ := mr.client.One(ctx, RequestParams{
-		Model:     mr.cfg.Models[0],
-		Messages:  []Message{{Role: "user", Content: "ping"}},
-		MaxTokens: 1,
-		ReplyMode: "echo",
-		Quiet:     true,
-	})
-	if res != nil && res.HTTPStatus == 400 {
-		mr.contFlagsLocked = true
-		log.GetLogger().Warnf("run %s: gateway rejected continuation params (HTTP 400) — echo falls back to closed-turn prefill", mr.results.RunID)
-		mr.emitStatus("网关不支持续写参数，echo 回退闭合轮次预填")
+	for _, model := range mr.cfg.Models {
+		res, err := mr.client.One(ctx, RequestParams{
+			Model:     model,
+			Messages:  []Message{{Role: "user", Content: "ping"}},
+			MaxTokens: 1,
+			ReplyMode: "echo",
+			Quiet:     true,
+		})
+		if err != nil {
+			// Transport-level failure is NOT a rejection: log it instead of
+			// swallowing, and leave the params enabled (the res check below still
+			// runs, so a rejection carried in res would still lock).
+			log.GetLogger().Warnf("run %s: continuation probe %s transport error (%v), treating as non-rejection", mr.results.RunID, model, err)
+		}
+		if res != nil && isParamRejection(res.HTTPStatus) {
+			if mr.contFlagsLocked == nil {
+				mr.contFlagsLocked = map[string]bool{}
+			}
+			mr.contFlagsLocked[model] = true
+			log.GetLogger().Warnf("run %s: gateway rejected continuation params for %s (HTTP %d) — echo falls back to closed-turn prefill", mr.results.RunID, model, res.HTTPStatus)
+			mr.emitStatus(fmt.Sprintf("网关不支持续写参数（%s），echo 回退闭合轮次预填", model))
+		}
 	}
 }
 
 // probeThinkingParam checks once whether the gateway accepts the thinking
-// control params; on HTTP 400 they are locked off so runs degrade to the
-// server default (thinking auto) instead of failing every point.
+// control params; on a param rejection (400/422) they are locked off so runs
+// degrade to the server default (thinking auto) instead of failing every point.
 func (mr *MatrixRunner) probeThinkingParam(ctx context.Context) {
 	if len(mr.cfg.Models) == 0 {
 		return
 	}
-	res, _ := mr.client.One(ctx, RequestParams{
-		Model:     mr.cfg.Models[0],
-		Messages:  []Message{{Role: "user", Content: "ping"}},
-		MaxTokens: 1,
-		Thinking:  mr.cfg.Thinking,
-		Quiet:     true,
-	})
-	if res != nil && res.HTTPStatus == 400 {
-		mr.thinkingLocked = true
-		log.GetLogger().Warnf("run %s: gateway rejected thinking params (HTTP 400) — thinking falls back to server default", mr.results.RunID)
-		mr.emitStatus("网关不支持思考参数，回退服务端默认")
+	for _, model := range mr.cfg.Models {
+		res, err := mr.client.One(ctx, RequestParams{
+			Model:     model,
+			Messages:  []Message{{Role: "user", Content: "ping"}},
+			MaxTokens: 1,
+			Thinking:  mr.cfg.Thinking,
+			Quiet:     true,
+		})
+		if err != nil {
+			log.GetLogger().Warnf("run %s: thinking probe %s transport error (%v), treating as non-rejection", mr.results.RunID, model, err)
+		}
+		if res != nil && isParamRejection(res.HTTPStatus) {
+			if mr.thinkingLocked == nil {
+				mr.thinkingLocked = map[string]bool{}
+			}
+			mr.thinkingLocked[model] = true
+			log.GetLogger().Warnf("run %s: gateway rejected thinking params for %s (HTTP %d) — thinking falls back to server default", mr.results.RunID, model, res.HTTPStatus)
+			mr.emitStatus(fmt.Sprintf("网关不支持思考参数（%s），回退服务端默认", model))
+		}
 	}
 }

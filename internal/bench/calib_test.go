@@ -66,19 +66,57 @@ func TestCptCalibDensityClamp(t *testing.T) {
 func TestCptCalibSnapshotRestore(t *testing.T) {
 	mr := &MatrixRunner{calibs: map[string]*cptCalib{}}
 	mr.calibs["code"] = &cptCalib{val: 3.9, w: 1000}
-	sv, sw := mr.calibSnapshot("code")
+	snap := mr.calibSnapshot("code")
 	mr.observeCpt("", "code", 4000, 4000, 1000, 0) // obs 4.0 blends the ledger
 	if c := mr.calibs["code"]; math.Abs(c.val-3.9) < 1e-9 {
 		t.Errorf("observation should move the ledger, got %+v", mr.calibs["code"])
 	}
-	mr.calibRestore("code", sv, sw)
+	mr.calibRestore("code", snap)
 	if c := mr.calibs["code"]; c == nil || math.Abs(c.val-3.9) > 1e-9 || c.w != 1000 {
 		t.Errorf("restore should rewind to snapshot, got %+v", mr.calibs["code"])
 	}
-	// A (0,0) snapshot removes the entry so cptFor falls back to the prior.
-	mr.calibRestore("creative", 0, 0)
+	// A nil snapshot (entry absent at snapshot time) removes the entry so
+	// cptFor falls back to the prior.
+	mr.calibRestore("creative", nil)
 	if _, ok := mr.calibs["creative"]; ok {
-		t.Errorf("zero snapshot should remove the entry")
+		t.Errorf("nil snapshot should remove the entry")
+	}
+}
+
+// #1 regression: the snapshot must carry the WHOLE cptCalib — anchor, marginal
+// and src — not just (val, w). Otherwise rep>0 loses the nested-prefix anchor
+// and constructs different bytes than rep0, and cptAndSrc mislabels the
+// provenance as "run" (src="" maps to "run").
+func TestCptCalibSnapshotCarriesFullState(t *testing.T) {
+	mr := &MatrixRunner{calibs: map[string]*cptCalib{}}
+	// Two observations build anchor (12000,8200) + marginal 6000/4200.
+	mr.observeCpt("", "creative", 6000, 6000, 4000, 0)
+	mr.observeCpt("", "creative", 12000, 12000, 8200, 0)
+	if c := mr.calibs["creative"]; c == nil || c.marg <= 0 || c.anchorTokens == 0 {
+		t.Fatalf("setup: expected anchor+marg, got %+v", mr.calibs["creative"])
+	}
+	mr.calibs["creative"].src = "probe" // prove src survives the snapshot
+
+	snap := mr.calibSnapshot("creative")
+	// Perturb the live entry: a new observation moves anchor/marg/val/src.
+	mr.observeCpt("", "creative", 20000, 20000, 14000, 0)
+	if c := mr.calibs["creative"]; c.anchorChars == 12000 {
+		t.Fatalf("setup: perturbation should move the anchor, got %+v", c)
+	}
+	mr.calibRestore("creative", snap)
+
+	c := mr.calibs["creative"]
+	if c == nil {
+		t.Fatal("restore should reinstate the entry")
+	}
+	if c.anchorChars != 12000 || c.anchorTokens != 8200 {
+		t.Errorf("anchor = (%d,%d), want snapshot (12000,8200) — nested-prefix state lost", c.anchorChars, c.anchorTokens)
+	}
+	if math.Abs(c.marg-6000.0/4200.0) > 1e-9 {
+		t.Errorf("marg = %v, want snapshot marginal %v — lost", c.marg, 6000.0/4200.0)
+	}
+	if c.src != "probe" {
+		t.Errorf("src = %q, want snapshot %q — provenance lost", c.src, "probe")
 	}
 }
 

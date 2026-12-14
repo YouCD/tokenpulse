@@ -206,3 +206,20 @@ func TestRecheckLoopConvergesWithPlateau(t *testing.T) {
 	}
 	t.Fatal("loop did not converge within 8 rounds")
 }
+
+// A token regression between the two deepest builds (more chars, fewer tokens
+// — caliber drift) would make the secant slope negative and invert the
+// correction. The t2 > t1 guard must skip the secant and fall back to the
+// multiplicative anchor.
+func TestTierCharsNegativeSlopeFallsBackToAnchor(t *testing.T) {
+	// (400000,130000) then (450000,120000): chars up, tokens down.
+	c, ok := TierChars([][2]float64{{400000, 130000}, {450000, 120000}}, 131072)
+	if !ok {
+		t.Fatal("want a prediction")
+	}
+	// Anchor path: deepest pair (450000,120000) → 450000 × 131072/120000 ≈ 491520.
+	// A negative secant would have predicted a far smaller / inverted value.
+	if c < 480000 || c > 500000 {
+		t.Fatalf("want anchor chars ~491520 (secant skipped on regression), got %d", c)
+	}
+}

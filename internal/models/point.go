@@ -156,4 +156,8 @@ type Config struct {
 	Thinking   string `json:"thinking"`
 	GatewayURL string `json:"gateway_url"`
 	TimeoutS   int    `json:"timeout_s"`
+	// AutoRecheck opts this run into server-side corrected re-measurement: once
+	// it settles, the server re-measures its dirty tiers pass after pass until
+	// clean or a guard stops the chain, independent of any open browser tab.
+	AutoRecheck bool `json:"auto_recheck,omitempty"`
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"tokenpulse/internal/models"
@@ -16,7 +17,47 @@ import (
 var (
 	ErrUnexpectedHTTPStatus = errors.New("unexpected HTTP status")
 	ErrEmptyOutput          = errors.New("empty output")
+	// ErrSoftCtxOverflow marks the soft-overflow case: the gateway answered an
+	// oversized prompt with HTTP 200 + a tiny "prompt too long" placeholder
+	// instead of a 400 (fastllm does this). The reply never ran a real prefill,
+	// so recording it as a normal fast response would fabricate a multi-thousand
+	// tok/s reading. Detected in One(), failed here so the point tags ctx_overflow.
+	ErrSoftCtxOverflow = errors.New("soft context overflow")
 )
+
+// softCtxOverflowPlaceholder is the only placeholder text recognized today
+// (fastllm). A const so the error message below can be a const too; widen to a
+// slice if another gateway's wording needs covering.
+const softCtxOverflowPlaceholder = "prompt too long"
+
+// softCtxOverflowMaxChars bounds the reply that can be the placeholder: a real
+// generated answer is longer, so gating on a tiny total keeps false positives
+// (a model legitimately echoing the phrase inside a longer answer) out. Mirrors
+// LLM-SPEED's 32-char head window.
+const softCtxOverflowMaxChars = 32
+
+// isSoftCtxOverflow reports whether a completed stream is the gateway's
+// oversized-prompt placeholder rather than a real answer. Both the content and
+// the reasoning channel are checked (some gateways put the placeholder in
+// reasoning_content), each gated on a tiny length so a normal reply never trips
+// it. Ported from LLM-SPEED's _is_soft_ctx_overflow.
+func isSoftCtxOverflow(st *streamState) bool {
+	if st.textLen+st.reasonLen > softCtxOverflowMaxChars {
+		return false
+	}
+	for _, head := range []string{st.previewContent.String(), st.previewReason.String()} {
+		h := strings.ToLower(strings.TrimSpace(head))
+		if h != "" && strings.Contains(h, softCtxOverflowPlaceholder) {
+			return true
+		}
+	}
+	return false
+}
+
+// softCtxOverflowErrMsg is the per-request failure text for a soft overflow.
+// The "context overflow (soft)" prefix is what point.go keys on to tag the
+// point, so it must stay stable.
+const softCtxOverflowErrMsg = "context overflow (soft): gateway returned a '" + softCtxOverflowPlaceholder + "' placeholder (HTTP 200) instead of rejecting the oversized prompt — no real prefill ran"
 
 // RequestParams holds the parameters for a single benchmark request
 type RequestParams struct {
@@ -146,6 +187,17 @@ func (bc *BenchmarkClient) One(ctx context.Context, params RequestParams) (*Requ
 		return result, err
 	}
 	finalizeResult(st, startTime, result)
+
+	// Soft context overflow (LLM-SPEED _is_soft_ctx_overflow): some gateways
+	// answer an oversized prompt with HTTP 200 + a tiny "prompt too long"
+	// placeholder instead of a 400. Left unchecked, finalizeResult would record
+	// the placeholder's instant reply as a real measurement — a fabricated
+	// multi-thousand tok/s "prefill" from a request that never ran prefill. Fail
+	// it as an overflow so the point is tagged ctx_overflow, not aggregated.
+	if isSoftCtxOverflow(st) {
+		result.Err = softCtxOverflowErrMsg
+		return result, ErrSoftCtxOverflow
+	}
 
 	// Net-caliber decode figures are only produced for single-concurrency
 	// points: under a concurrent batch the requests share server resources,

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 
@@ -268,4 +269,59 @@ func (s *Server) handleRecheckFailed(c *gin.Context) {
 		"contexts":      contexts,
 		"failed_count":  len(seen),
 	})
+}
+
+// ActiveRecheck describes a re-measure run that is currently executing, so a
+// browser that did not start it (the server-side auto re-measure chain) can
+// still discover and attach to it.
+type ActiveRecheck struct {
+	RunID       string `json:"run_id"`
+	SourceRunID string `json:"source_run_id"`
+	StartedAt   int64  `json:"started_at"`
+}
+
+// handleActiveRechecks lists re-measure runs that are running right now.
+//
+// Re-measure runs are hidden from /api/runs (ListRuns filters recheck_of), so a
+// list refresh can never surface them. The user-initiated flows already learn the
+// new run id from the POST response and call attachRecheck directly, but the
+// server-side auto re-measure chain starts without any browser round-trip — the
+// frontend has no way to know it exists and shows no re-measure feedback.
+// This endpoint closes that gap: the frontend polls it (and after each run
+// settles) and, when it finds a running re-measure, attaches the live monitor to
+// it exactly as it would for a user-initiated one.
+//
+// Only runs this process is actively executing (present in s.runners) are
+// reported, so a stale "running" row left by a crashed server is never surfaced.
+func (s *Server) handleActiveRechecks(c *gin.Context) {
+	s.mu.RLock()
+	live := make(map[string]struct{}, len(s.runners))
+	for id := range s.runners {
+		live[id] = struct{}{}
+	}
+	s.mu.RUnlock()
+
+	var rows []database.BenchmarkRun
+	if err := database.DB.
+		Where("status = ? AND COALESCE(recheck_of, '') != ''", "running").
+		Order("started_at DESC").
+		Find(&rows).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	out := make([]ActiveRecheck, 0, len(rows))
+	for _, row := range rows {
+		if _, ok := live[row.RunID]; !ok {
+			continue
+		}
+		var meta bench.RecheckMeta
+		_ = json.Unmarshal([]byte(row.RecheckOf), &meta)
+		out = append(out, ActiveRecheck{
+			RunID:       row.RunID,
+			SourceRunID: meta.RunID,
+			StartedAt:   row.StartedAt.Unix(),
+		})
+	}
+	c.JSON(http.StatusOK, gin.H{"rechecks": out})
 }

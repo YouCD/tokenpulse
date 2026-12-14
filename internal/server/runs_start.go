@@ -106,6 +106,12 @@ func (s *Server) startRun(cfg bench.MatrixConfig) string {
 			if cfg.RecheckOf != nil && !results.Stopped && results.Err == "" {
 				s.mergeRecheckIntoOriginal(cfg.RecheckOf, runID)
 			}
+			// Server-driven auto re-measure: the run opted in (auto_recheck), so
+			// drive the corrected re-measure chain from here instead of from an
+			// open browser tab. Re-measure runs carry RecheckOf and never chain.
+			if cfg.AutoRecheck && cfg.RecheckOf == nil && results.Err == "" && !results.Stopped {
+				s.runWg.Go(func() { s.autoRecheckChain(runID) })
+			}
 		}
 
 		// Send final event

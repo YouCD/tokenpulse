@@ -24,16 +24,17 @@ export function drawLiveCanvas(canvas: HTMLCanvasElement, live: LiveState) {
   ctx.font = '10px JetBrains Mono, monospace'
   ctx.fillStyle = cssVar('--faint', '#6b7fa3')
 
-  if (!live.active || !live.cur) {
-    const hasData = live.points.length > 0 || live.ttft > 0
-    if (!hasData) {
-      ctx.fillText('● STANDBY — 等待测速任务', 12, 18)
-      ctx.textAlign = 'right'
-      ctx.fillText('TOKEN STREAM MONITOR', w - 12, 18)
-      ctx.textAlign = 'left'
-      drawIdleWaves(ctx, w, h)
-      return
-    }
+  // STANDBY only when there is genuinely nothing to show: no live run and no
+  // finished data. An active run (e.g. reattached after a page refresh) draws
+  // the live telemetry even before its first tick, instead of the idle waves.
+  const hasData = live.points.length > 0 || live.ttft > 0
+  if (!live.active && !hasData) {
+    ctx.fillText('● STANDBY — 等待测速任务', 12, 18)
+    ctx.textAlign = 'right'
+    ctx.fillText('TOKEN STREAM MONITOR', w - 12, 18)
+    ctx.textAlign = 'left'
+    drawIdleWaves(ctx, w, h)
+    return
   }
 
   // Draw telemetry when active (or when finished data is still on screen)
@@ -46,10 +47,16 @@ export function drawLiveCanvas(canvas: HTMLCanvasElement, live: LiveState) {
   }
   const pts = live.points
   const maxTok = live.run?.config?.maxTokens || 1024
+  // Decode points are timestamped from the first token (prefill excluded), so
+  // shift the whole stream by the TTFT to place it after the prefill band, the
+  // way a reader expects: prefill [0,ttft] then decode [ttft, ttft+stream].
+  const off = live.ttft || 0
 
   const elapsed = Math.max(Date.now() - (cur.wallT0 || live.wallT0), 0)
-  const tNow = pts.length ? pts[pts.length - 1].t : Math.max(elapsed, live.ttft)
-  const xMax = Math.max(tNow * 1.12, cur.estTotal || 0, 1200)
+  const tNow = pts.length ? pts[pts.length - 1].t + off : Math.max(elapsed, off)
+  // Fold TTFT into the x-window so a long prefill (e.g. 64k ctx ~50s) keeps the
+  // PREFILL band and the TTFT marker on-canvas instead of overflowing.
+  const xMax = Math.max(tNow * 1.12, off * 1.05, cur.estTotal || 0, 1200)
 
   const M = { l: 44, r: 14, t: 26, b: 22 }
   const X = (t: number) => M.l + (t / xMax) * (w - M.l - M.r)
@@ -76,8 +83,8 @@ export function drawLiveCanvas(canvas: HTMLCanvasElement, live: LiveState) {
 
   ctx.textAlign = 'left'
 
-  // Draw PREFILL region
-  const pfEnd = live.ttft || tNow
+  // Draw PREFILL region (0 → ttft)
+  const pfEnd = off || tNow
   ctx.fillStyle = live.ttft
     ? 'rgba(232,121,249,.1)'
     : `rgba(232,121,249,${0.08 + 0.05 * Math.sin(performance.now() * 0.008)})`
@@ -87,9 +94,9 @@ export function drawLiveCanvas(canvas: HTMLCanvasElement, live: LiveState) {
     ctx.fillText('PREFILL', M.l + 8, M.t + 13)
   }
 
-  // Draw TTFT line
-  if (live.ttft) {
-    const x = X(live.ttft)
+  // Draw TTFT line at the prefill/decode boundary
+  if (off) {
+    const x = X(off)
     ctx.setLineDash([4, 4])
     ctx.strokeStyle = 'rgba(251,191,36,.75)'
     ctx.beginPath()
@@ -104,10 +111,10 @@ export function drawLiveCanvas(canvas: HTMLCanvasElement, live: LiveState) {
   // Draw token stream
   if (pts.length) {
     ctx.beginPath()
-    ctx.moveTo(X(0), Y(0))
+    ctx.moveTo(X(off), Y(0))
     let pn = 0
     for (const p of pts) {
-      const x = X(p.t)
+      const x = X(p.t + off)
       const y = Y(p.n)
       ctx.lineTo(x, Y(pn))
       ctx.lineTo(x, y)
@@ -121,7 +128,7 @@ export function drawLiveCanvas(canvas: HTMLCanvasElement, live: LiveState) {
     ctx.shadowBlur = 0
 
     const lp = pts[pts.length - 1]
-    const lx = X(lp.t)
+    const lx = X(lp.t + off)
     const ly = Y(lp.n)
     // Head-dot pulse only while the run is active; static dot once finished.
     const pulse = live.active ? Math.sin(performance.now() * 0.012) : 0

@@ -118,10 +118,10 @@ runMatrix:
 					// pre-point snapshot so every repeat constructs byte-identical
 					// prompts; the loop leaves the last repeat's observation in
 					// place, which advances the next tier's construction.
-					snapVal, snapW := mr.calibSnapshot(scenario)
+					snap := mr.calibSnapshot(scenario)
 					for rep := range mr.cfg.Repeats {
 						if rep > 0 {
-							mr.calibRestore(scenario, snapVal, snapW)
+							mr.calibRestore(scenario, snap)
 						}
 						seq++
 						if mr.runAndRecordPoint(ctx, &breaker, model, scenario, ctxTier, conc, rep, seq, total) {

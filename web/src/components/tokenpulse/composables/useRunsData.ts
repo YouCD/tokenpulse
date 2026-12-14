@@ -19,8 +19,9 @@ export interface LiveRunDeps {
    *  Implemented by useLiveRun (backfills via `hydrate`, resets the chart
    *  timeline, re-subscribes to SSE). */
   reattachRunning: (running: Run, hydrate: (id: string) => Promise<void>) => Promise<void>
-  /** Puts the monitor into test state for a hidden re-measure run. */
-  attachRecheck?: (runId: string, src?: string) => Promise<void>
+  /** Puts the monitor into test state for a hidden re-measure run.
+   *  Resolves true when the attach happened (false on a guarded no-op). */
+  attachRecheck?: (runId: string, src?: string) => Promise<boolean>
 }
 
 export function useRunsData(deps: LiveRunDeps) {
@@ -156,7 +157,11 @@ export function useRunsData(deps: LiveRunDeps) {
           store.updateUI({ resultRunId: null })
         }
       }
-      maybeReattachRunning()
+      // Sequence the two follow-ups: a still-running normal run takes the live
+      // monitor first; the auto re-measure follow-up only attaches when nothing
+      // else did (attachRecheck refuses while live). Serializing also closes the
+      // race where both checks pass before either side sets the live state.
+      void maybeReattachRunning().then(() => maybeFollowAutoRecheck())
     } catch (error) {
       console.error('Failed to load runs from backend:', error)
       store.setRuns([])
@@ -220,6 +225,33 @@ export function useRunsData(deps: LiveRunDeps) {
     const running = store.runs.find((r) => r.status === 'running')
     if (!running) return
     await deps.reattachRunning(running, hydrateRun)
+  }
+
+  // Server-driven auto re-measure discovery: the auto chain
+  // (internal/server/auto_recheck.go) starts corrected runs without any browser
+  // round-trip, and re-measure runs never appear in /api/runs (ListRuns filters
+  // recheck_of) — so a plain list refresh cannot surface them and the monitor
+  // silently drops back to IDLE after the source run settles. Ask the backend
+  // which re-measures are executing and attach the live monitor to the newest,
+  // giving an auto re-measure the same live state a user-initiated one gets.
+  // Runs on every list refresh (run settle, the delayed post-settle refresh,
+  // boot), so a multi-pass chain is followed pass after pass: each pass
+  // settling triggers the next refresh, which discovers the next pass.
+  async function maybeFollowAutoRecheck() {
+    // The live guard mirrors attachRecheck's own: while the user watches a run,
+    // the auto re-measure stays in the background.
+    if (!deps.attachRecheck || store.liveRun.id) return
+    try {
+      const res = await fetch('/api/rechecks/active')
+      if (!res.ok) return
+      const data = await res.json()
+      const list: Array<{ run_id: string; source_run_id: string }> = data.rechecks || []
+      if (!list.length) return
+      const attached = await deps.attachRecheck(list[0].run_id, list[0].source_run_id)
+      if (attached) ElMessage.info('后端自动重测进行中，已接入实时状态')
+    } catch {
+      /* discovery is best-effort; the next list refresh retries */
+    }
   }
 
   // Backend runs arrive as stubs (rows: []); when the user selects one in

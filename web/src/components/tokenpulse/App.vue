@@ -72,7 +72,7 @@
             @click="switchView('bench')"
           >
             <span class="pulse-dot"></span>
-            <span class="lc-t">测速中</span>
+            <span class="lc-t">{{ live.recheckSrc ? '重测中' : '测速中' }}</span>
             <span class="mono">{{ liveTime }}s</span>
           </el-button>
         </div>
@@ -183,7 +183,6 @@ import { useRoute, useRouter } from 'vue-router'
 import { useLiveRun } from './composables/useLiveRun'
 import { useRunsData } from './composables/useRunsData'
 import { useProviders } from './composables/useProviders'
-import { pointToRow, statusAnomalies, ctxMarked, type BenchRow } from './api'
 
 // Initialize Pinia store
 const store = useTokenPulseStore()
@@ -220,73 +219,16 @@ const runsData = useRunsData({
 })
 liveRun.setOnRunSettled(async () => {
   await runsData.loadRunsFromBackend()
-  await maybeAutoRecheck(store.liveRun.id)
 })
 
-// ===== Auto re-measure (opt-in switch in the test config panel) =====
-// After a live run settles, dirty tiers (failed, context deviation, guard
-// anomalies) are re-measured automatically, pass after pass, until the source
-// run is clean. Two guards keep a physically unfixable tier (e.g. context
-// beyond model max) from looping forever: a pass that does not reduce the
-// dirty count stops the chain, and a hard pass cap is the backstop.
-const autoPasses = new Map<string, number>()
-const autoOrigin = new Map<string, string>()
-/** Dirty-tier count recorded before each pass; used for the no-improvement guard. */
-const autoDirty = new Map<string, number>()
-const AUTO_MAX_PASSES = 12
-
-async function maybeAutoRecheck(runId: string | null) {
-  if (!runId || !store.selection.autoRecheck) return
-  // Only runs this UI observed: a live measurement, or a recheck run this
-  // function itself started (then we re-evaluate its source after the merge).
-  // Manually started rechecks are hidden from the list and must not chain.
-  const visible = store.runs.some((r) => r.id === runId)
-  if (!visible && !autoOrigin.has(runId)) return
-  const src = autoOrigin.get(runId) ?? runId
-  const pass = autoPasses.get(src) ?? 0
-  if (pass >= AUTO_MAX_PASSES) return
-  // A stopped run is a user abort, not a finished measurement: leave it be.
-  const rec = store.runs.find((r) => r.id === src)
-  if (rec && rec.status === 'cancelled') return
-  try {
-    const res = await fetch(`/api/runs/${src}`)
-    if (!res.ok) return
-    const d = await res.json()
-    const rows: BenchRow[] = (d.points || []).map(pointToRow)
-    const failed = rows.filter((r) => !r.ok).length
-    const dirtyRows = rows.filter((r) => ctxMarked(r) || statusAnomalies(r).length > 0).length
-    const dirty = failed + dirtyRows
-    if (!dirty) return
-    // No-improvement guard: a pass that leaves the dirty count unchanged
-    // (or worse) means the remaining tiers are not recheck-fixable.
-    const prevDirty = autoDirty.get(src)
-    if (prevDirty !== undefined && dirty >= prevDirty) {
-      ElMessage.warning(
-        `自动重测未改善 run ${src}（问题档 ${prevDirty} → ${dirty}），停止自动重测，请手动处理`,
-      )
-      autoPasses.set(src, AUTO_MAX_PASSES)
-      return
-    }
-    autoDirty.set(src, dirty)
-    const url = failed
-      ? `/api/runs/${src}/recheck-failed`
-      : `/api/runs/${src}/recheck-deviation`
-    const r2 = await fetch(url, { method: 'POST' })
-    const body = await r2.json()
-    if (!r2.ok) throw new Error(body?.error || `auto recheck ${r2.status}`)
-    autoPasses.set(src, pass + 1)
-    autoOrigin.set(String(body.run_id), src)
-    ElMessage.info(
-      `自动重测第 ${pass + 1} 轮已启动（${failed ? '失败档位' : '上下文偏差/异常'}，问题档 ${dirty}）：${body.run_id}`,
-    )
-    void liveRun.attachRecheck(String(body.run_id))
-  } catch (e) {
-    // Consume the pass: a rejected/failed auto recheck must not retry-loop.
-    autoPasses.set(src, pass + 1)
-    ElMessage.warning(e instanceof Error ? e.message : '自动重测启动失败')
-  }
-}
 const { handleProviderSave, editProvider, delProvider, loadModels } = useProviders()
+// Auto re-measure is owned by the server (auto_recheck on the run config,
+// internal/server/auto_recheck.go): it drives the corrected re-measure chain
+// once a run settles, independent of any open tab. The UI surfaces the opt-in
+// toggle, refreshes the run list, and follows the chain's live progress: re-
+// measure runs stay hidden from /api/runs, so useRunsData polls
+// /api/rechecks/active on each list refresh and attaches the monitor to a
+// running auto re-measure (same live state as a user-initiated one).
 const { exportRun, deleteRun, bulkDelete, recheckRun, recheckTier: recheckTierApi, recheckFailed } = runsData
 
 // Single-tier re-measurement entry point: failed tiers (e.g. a hard 400

@@ -33,7 +33,7 @@ func planCtxEdge(inTok, budget, maxCtx int) (string, int, int) {
 	return "skip", 0, excess
 }
 
-var maxCtxPattern = regexp.MustCompile(`maximum context length is (\d+)`)
+var maxCtxPattern = regexp.MustCompile(`(?:maximum context length is |available context size \()(\d+)`)
 
 // parseMaxCtx extracts the deployment cap from a gateway error body (the
 // vLLM / OpenAI-compatible wording "maximum context length is N tokens").

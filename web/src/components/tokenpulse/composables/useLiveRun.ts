@@ -288,6 +288,7 @@ export function useLiveRun() {
         } catch {
           /* list refresh is best-effort */
         }
+        schedulePostSettleRefresh()
         // Swap the SSE placeholder for the persisted record (real run name /
         // status) once the refreshed list contains it, so the records header
         // stops showing the live 测速运行 placeholder after the end.
@@ -316,6 +317,7 @@ export function useLiveRun() {
         } catch {
           /* list refresh is best-effort */
         }
+        schedulePostSettleRefresh()
         // Read the streamed point count BEFORE the swap drops the placeholder.
         const rowCount = live.value.run?.rows.length || 0
         // Same as onStopped: a hidden re-measure run never appears in the list,
@@ -433,11 +435,35 @@ export function useLiveRun() {
     }
   }
 
+  // The server-spawned auto re-measure placeholder is inserted just after the
+  // finished/stopped event reaches the browser, so the immediate list refresh
+  // can still miss it and the screen would declare the run done. A delayed
+  // follow-up gives the re-measure discovery (maybeFollowAutoRecheck via
+  // /api/rechecks/active) a chance to attach to it — and to the next pass of a
+  // multi-pass chain, which the backend needs a second or two to start.
+  function schedulePostSettleRefresh() {
+    const refresh = onRunSettled
+    if (!refresh) return
+    setTimeout(() => {
+      void Promise.resolve(refresh()).catch(() => {})
+    }, 2500)
+  }
+
+  // In-flight guards: attachRecheck/reattachRunning are fire-and-forget from
+  // several call sites (user recheck buttons, list-refresh follow-ups) and only
+  // flip the live state after an await — two concurrent entries would both pass
+  // the active/id guards and leak a second SSE subscription. A synchronous flag
+  // closes that window; on success the active/id guards take over, on failure
+  // the flag clears so a later refresh can retry.
+  let reattachInFlight = false
+  let recheckAttachInFlight = false
+
   /** Reattach to a run still executing on the backend after a page refresh.
    *  Backfills completed points via `hydrate` (provided by useRunsData), then
    *  resumes the SSE stream. */
   async function reattachRunning(running: Run, hydrate: (id: string) => Promise<void>) {
-    if (live.value.active || liveRunId.value) return
+    if (live.value.active || liveRunId.value || reattachInFlight) return
+    reattachInFlight = true
     try {
       await hydrate(running.id)
       const full = store.runs.find((r) => r.id === running.id) || running
@@ -458,6 +484,8 @@ export function useLiveRun() {
       ElMessage.info(`已重连到进行中的测速任务 (${running.id})`)
     } catch (e) {
       console.error('Reattach failed:', e)
+    } finally {
+      reattachInFlight = false
     }
   }
 
@@ -466,11 +494,13 @@ export function useLiveRun() {
    *  would otherwise show nothing at all: this puts the monitor into test
    *  state and streams its points. On settle the persisted lookup finds no
    *  hidden run, live.value.run becomes null, and records fall back to the
-   *  source run — whose rows have just been merged in place by then. */
-  async function attachRecheck(runId: string, src?: string | null) {
-    if (live.value.active || liveRunId.value) return
+   *  source run — whose rows have just been merged in place by then.
+   *  Returns true when the attach happened, so callers (the auto re-measure
+   *  discovery) can announce it without lying on a guarded no-op. */
+  async function attachRecheck(runId: string, src?: string | null): Promise<boolean> {
+    if (live.value.active || liveRunId.value || recheckAttachInFlight) return false
+    recheckAttachInFlight = true
     try {
-      live.value.recheckSrc = src || null
       const res = await fetch(`/api/runs/${runId}`)
       if (!res.ok) throw new Error(`detail ${res.status}`)
       const d = await res.json()
@@ -500,11 +530,19 @@ export function useLiveRun() {
       live.value.total = (cfg.contexts?.length || 0) * (cfg.repeats || 1)
       live.value.wallT0 = Date.now()
       lastTickKey = null
+      // Only mark the re-measure source once the attach actually succeeded:
+      // a failed fetch must not leave recheckSrc set, or the monitor's
+      // persistent 「重测中」 badge would hang on an idle state.
+      live.value.recheckSrc = src || null
       store.updateLiveRun({ id: runId })
       live.value.active = true
       startEventSubscription(runId)
+      return true
     } catch (e) {
       console.error('attachRecheck failed:', e)
+      return false
+    } finally {
+      recheckAttachInFlight = false
     }
   }
 

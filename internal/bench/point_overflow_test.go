@@ -15,6 +15,16 @@ func TestParseOverflowReport(t *testing.T) {
 		t.Fatalf("overflow report = (%d, %d, %v), want (163840, 169899, true)", capTok, reported, ok)
 	}
 
+	// A vLLM-style rejection ("request (N tokens) exceeds the available context
+	// size (M tokens)") carries both numbers as well.
+	vllm := &RequestResult{
+		ReqI: 0,
+		Err:  `HTTP 400: {"error":{"code":400,"message":"request (168470 tokens) exceeds the available context size (163840 tokens), try increasing it","type":"exceed_context_size_error"}}`,
+	}
+	if capTok, reported, ok := parseOverflowReport([]*RequestResult{vllm}); !ok || capTok != 163840 || reported != 168470 {
+		t.Fatalf("vllm overflow report = (%d, %d, %v), want (163840, 168470, true)", capTok, reported, ok)
+	}
+
 	// A plain transport error carries neither number: no retry.
 	if _, _, ok := parseOverflowReport([]*RequestResult{{Err: "connection refused"}}); ok {
 		t.Error("transport error must not parse as overflow")
