@@ -512,6 +512,76 @@ default header margin */
   align-items: start;
 }
 
+/* Folded config rail: the left column collapses to a 46px strip (expand caret
+   + icon-only start/stop) so a running test gets the full width for monitor
+   and records. The class lives on the grid so the column width changes with
+   the card, not just its content. */
+.bench-grid.side-collapsed {
+  grid-template-columns: 46px minmax(0, 1fr);
+}
+
+.config-panel.collapsed .el-card__header {
+  padding: 8px 6px;
+}
+
+.config-panel.collapsed .p-head {
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.config-panel.collapsed .p-head > .el-icon,
+.config-panel.collapsed .p-head > div,
+.config-panel.collapsed .p-head > .spacer {
+  display: none;
+}
+
+/* Rail body: one centered column — caret, vertical label, action button —
+   instead of the default padded stack that left the buttons floating.
+   overflow: hidden because EP's base `.el-card__body { overflow: auto }` turns
+   the few px of slack in a 46px rail into a stray horizontal scrollbar. */
+.config-panel.collapsed .el-card__body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 6px 10px;
+  overflow: hidden;
+}
+
+.config-panel.collapsed .el-card__header {
+  overflow: hidden;
+}
+
+.rail-label {
+  writing-mode: vertical-rl;
+  letter-spacing: 3px;
+  font-size: 11px;
+  color: var(--dim);
+  font-family: var(--mono);
+  user-select: none;
+  margin: 2px 0 4px;
+}
+
+/* Icon-only action buttons on the rail: fixed 32px square so the icon never
+   sits in a squeezed pill; the label span hides, tooltip carries the meaning. */
+.config-panel.collapsed .btn-label {
+  display: none;
+}
+
+.config-panel.collapsed .btn-big {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 8px;
+  justify-content: center;
+}
+
+/* Note: no sticky rail here on purpose — the app scrolls the window (el-main
+   has overflow:auto but auto height, so it is never the scrollport), and a
+   sticky item pinned to a non-scrolling scrollport simply never engages.
+   Revisit only if the shell ever becomes a fixed-height scroller. */
+
 .side-col,
 .main-col {
   display: flex;

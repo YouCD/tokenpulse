@@ -1,5 +1,5 @@
 <template>
-  <el-card class="panel config-panel" shadow="never">
+  <el-card class="panel config-panel" :class="{ collapsed: props.collapsed }" shadow="never">
     <template #header>
       <div class="p-head">
         <el-icon><Operation /></el-icon>
@@ -7,10 +7,22 @@
           <div class="p-kicker">Test Config</div>
           <div class="p-title">测试配置</div>
         </div>
+        <span class="spacer"></span>
+        <!-- Fold/expand toggle: folded, the sidebar becomes a 46px rail (see
+             .bench-grid.side-collapsed) so a long run gets the full width for
+             monitor + records; the stop button stays reachable as an icon. -->
+        <el-tooltip
+          :content="props.collapsed ? '展开测试配置' : '折叠测试配置'"
+          placement="top"
+        >
+          <el-button class="cfg-collapse-btn" size="small" @click="emit('toggle-collapse')">
+            <el-icon><component :is="props.collapsed ? ArrowRight : ArrowLeft" /></el-icon>
+          </el-button>
+        </el-tooltip>
       </div>
     </template>
 
-    <el-form :model="props.selection" label-position="top" size="small">
+    <el-form v-if="!props.collapsed" :model="props.selection" label-position="top" size="small">
       <el-form-item label="服务商 Provider" class="inline-item">
         <el-select
           v-model="props.selection.providerId"
@@ -176,7 +188,11 @@
 
     </el-form>
 
-    <div class="cfg-est">
+    <!-- Vertical label for the folded rail: without it the 46px strip is two
+         anonymous buttons and no longer says what it folds away. -->
+    <div v-if="props.collapsed" class="rail-label">测试配置</div>
+
+    <div v-if="!props.collapsed" class="cfg-est">
       {{ props.selection.scenarios.length }} 个场景 × {{ props.selection.lengths.length }} 个长度 ×
       {{ props.selection.repeats }} 轮 = {{ totalRequests }} 次请求 · 流式 SSE
     </div>
@@ -185,14 +201,21 @@
       v-if="props.live.active"
       class="btn-stop btn-big"
       type="danger"
+      :title="props.collapsed ? '停止测速' : ''"
       @click="$emit('stop-test')"
     >
       <el-icon><CircleClose /></el-icon>
-      停止测速
+      <span class="btn-label">停止测速</span>
     </el-button>
-    <el-button v-else class="btn-pri btn-big" type="primary" @click="$emit('start-test')">
+    <el-button
+      v-else
+      class="btn-pri btn-big"
+      type="primary"
+      :title="props.collapsed ? '开始测速' : ''"
+      @click="$emit('start-test')"
+    >
       <el-icon><Lightning /></el-icon>
-      开始测速
+      <span class="btn-label">开始测速</span>
     </el-button>
   </el-card>
 </template>
@@ -209,6 +232,8 @@ import {
   Warning,
   CircleClose,
   Setting,
+  ArrowLeft,
+  ArrowRight,
 } from '@element-plus/icons-vue'
 import { formatLength, CONTEXT_LENGTHS, SCENARIOS } from '../format'
 import type { Provider, Selection } from '../store'
@@ -218,6 +243,8 @@ const props = defineProps<{
   providers: Provider[]
   selection: Selection
   live: LiveState
+  /** Folded to the narrow rail (owned by ui.configCollapsed in the store). */
+  collapsed?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -226,6 +253,7 @@ const emit = defineEmits<{
   'update-sel': [Partial<Selection>]
   'load-models': [string]
   'manage-providers': []
+  'toggle-collapse': []
 }>()
 
 const lengths = CONTEXT_LENGTHS

@@ -50,6 +50,8 @@ export interface UIState {
   groupBy: string
   bulk: string[]
   presets: any[]
+  /** Bench config sidebar folded to its narrow rail (persisted). */
+  configCollapsed: boolean
 }
 
 /** Whether a run carries an annotation the user actually made.
@@ -167,6 +169,7 @@ export const useTokenPulseStore = defineStore('tokenpulse', () => {
     groupBy: 'none',
     bulk: [],
     presets: [],
+    configCollapsed: false,
   })
 
   // Persist the active nav view so a page refresh lands on the same page
@@ -185,6 +188,25 @@ export const useTokenPulseStore = defineStore('tokenpulse', () => {
     (v) => {
       try {
         localStorage.setItem(VIEW_KEY, v)
+      } catch {
+        /* ignore */
+      }
+    },
+  )
+
+  // Remember whether the bench config sidebar is folded: the rail state is a
+  // workspace preference, so a refresh should not spring it open mid-run.
+  const CFG_COLLAPSED_KEY = 'tokenpulse-config-collapsed'
+  try {
+    ui.value.configCollapsed = localStorage.getItem(CFG_COLLAPSED_KEY) === '1'
+  } catch {
+    /* private mode — stay expanded */
+  }
+  watch(
+    () => ui.value.configCollapsed,
+    (v) => {
+      try {
+        localStorage.setItem(CFG_COLLAPSED_KEY, v ? '1' : '0')
       } catch {
         /* ignore */
       }

@@ -7,7 +7,7 @@
       </div>
     </div>
 
-    <div class="bench-grid">
+    <div class="bench-grid" :class="{ 'side-collapsed': !!props.ui.configCollapsed }">
       <!-- Left Column: Config only. Provider selection lives in the config
            panel's provider/model selects; provider CRUD moved into
            ProvidersManageDialog (opened by the 管理 button next to the
@@ -17,11 +17,13 @@
           :providers="props.providers"
           :selection="props.selection"
           :live="props.live"
+          :collapsed="!!props.ui.configCollapsed"
           @start-test="$emit('start-test')"
           @stop-test="$emit('stop-test')"
           @update-sel="$emit('update-sel', $event)"
           @load-models="$emit('load-models', $event)"
           @manage-providers="showProviders = true"
+          @toggle-collapse="props.ui.configCollapsed = !props.ui.configCollapsed"
         />
       </aside>
 
@@ -60,7 +62,7 @@
 // state lives in the Pinia store (via App.vue); this component only relays
 // props down and emits up. The only local state is the provider-management
 // dialog's visibility.
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import ProvidersManageDialog from './ProvidersManageDialog.vue'
 import ConfigPanel from './ConfigPanel.vue'
 import MonitorPanel from './MonitorPanel.vue'
@@ -89,6 +91,16 @@ defineEmits<{
 }>()
 
 const showProviders = ref(false)
+
+// Fold the config sidebar the moment a run starts: during a run the attention
+// is on monitor + records, and the rail keeps the stop button one click away.
+// Unfolding is always a manual choice afterwards (persisted in ui state).
+watch(
+  () => props.live.active,
+  (active, was) => {
+    if (active && !was) props.ui.configCollapsed = true
+  },
+)
 
 const currentProvider = computed(() =>
   props.providers.find((p) => p.id === props.selection.providerId),
