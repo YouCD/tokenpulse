@@ -239,8 +239,10 @@ const phaseType = computed(() => {
 
 // Progress chips are grouped per scenario: the label (写作：/ 开发：) leads a
 // row of that scenario's tier chips (4k · 173.7t/s …). Single-scenario runs
-// get one unlabelled row. Grouping per scenario keeps a run's tiers readable
-// instead of the old interleaved "写作 · 4k"/"开发 · 4k" pairs.
+// get one unlabelled row — except when the view is following an auto-recheck
+// (live.recheckSrc), where the single deviated scenario is labelled so the
+// recheck view is self-explanatory. Grouping per scenario keeps a run's tiers
+// readable instead of the old interleaved "写作 · 4k"/"开发 · 4k" pairs.
 interface ChipCell {
   scenario: string
   len: number
@@ -255,7 +257,11 @@ const liveRunConfig = computed(() => (props.live.run as any)?.config)
 const chipGroups = computed<ChipGroup[]>(() => {
   const lengths = (liveRunConfig.value?.lengths || []) as number[]
   const scens = (liveRunConfig.value?.scenarios || []) as string[]
-  const multi = scens.length > 1
+  // Label the row when there are multiple scenarios, or when this view is an
+  // auto-recheck (single deviated scenario) so its tier chip carries the name.
+  // Guard scens.length>0 so an (impossible-but-defensive) empty scenario list
+  // still falls back to the single unlabelled branch instead of rendering nothing.
+  const multi = scens.length > 1 || (Boolean(props.live.recheckSrc) && scens.length > 0)
   if (!multi) {
     return [
       {

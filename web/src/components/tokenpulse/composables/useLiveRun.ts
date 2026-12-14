@@ -101,6 +101,55 @@ export function useLiveRun() {
    *  the authoritative rows afterwards. A hidden re-measure run is absent
    *  from the list: drop the placeholder so records fall back to the source
    *  run, whose rows carry the merged numbers. */
+  /** Gap recovery from the REST detail API — the client half of the hub's
+   *  delivery contract (see internal/server/events.go: the fan-out is
+   *  best-effort, a slow subscriber loses events and the client reconciles
+   *  gaps from the detail API). The streamed rows can therefore be missing
+   *  points the backend did persist (the 11/12 incident: the last point
+   *  event was lost, so the monitor chips, progress and the records table
+   *  froze without it while the run was actually 12/12 in the database).
+   *  Adopt the persisted points as the authoritative rows at settle. */
+  async function reconcileRowsFromDetail(runId: string) {
+    try {
+      const res = await fetch(`/api/runs/${runId}`)
+      if (!res.ok) return
+      const d = await res.json()
+      const rows = (d.points || []).map(pointToRow)
+      if (!rows.length) return
+      const run = live.value.run
+      if (run && run.id === runId) {
+        run.rows = rows
+        live.value.done = rows.length
+      }
+    } catch (e) {
+      console.error('Settle reconcile failed:', e)
+    }
+  }
+
+  /** Transport-level settle recovery: read the run's persisted state and,
+   *  when it already ended, adopt its rows/status so a dead SSE connection
+   *  never freezes the monitor on a partial picture. Returns true when the
+   *  run is terminal (nothing left to stream). */
+  async function settleFromDetail(runId: string): Promise<boolean> {
+    let d: any = null
+    try {
+      const res = await fetch(`/api/runs/${runId}`)
+      if (!res.ok) return false
+      d = await res.json()
+    } catch {
+      return false
+    }
+    if (d.status !== 'completed' && d.status !== 'stopped') return false
+    live.value.active = false
+    live.value.finalized = true
+    if (live.value.run) live.value.run.status = d.status === 'completed' ? 'done' : 'cancelled'
+    store.updateLiveRun({ id: null })
+    swapToPersisted(runId)
+    await reconcileRowsFromDetail(runId)
+    void onRunSettled?.()
+    return true
+  }
+
   function swapToPersisted(runId: string) {
     // The re-measure is over by the time we settle: drop the source marker so
     // the records table falls back to the (merged) source rows and the row
@@ -121,6 +170,9 @@ export function useLiveRun() {
   // Tracks the last tick's (ctx, req) key so we can restart the live chart
   // when a new request / context tier begins.
   let lastTickKey: string | null = null
+  // Consecutive SSE transport failures for the current subscription: a blip
+  // resubscribes, a run that keeps refusing the stream gives up after a cap.
+  let sseErrorRetries = 0
 
   /** Reset the live state for a brand-new run (called on startTest and on
    *  reattach), so no leftovers of the previous run leak into the panels. */
@@ -143,6 +195,9 @@ export function useLiveRun() {
     eventSubscription = api.subscribeToEvents(runId, {
       onCfg: (data) => {
         // The backend wraps the config under data.cfg: {type, started_at, cfg}.
+        // A successful (re)subscription also clears the transport-failure
+        // retry budget from a previous blip.
+        sseErrorRetries = 0
         live.value.config = data.cfg || data
         live.value.preview = ''
         live.value.statusMsgs = []
@@ -295,6 +350,9 @@ export function useLiveRun() {
         // Hidden re-measure runs are absent from the list: swapToPersisted
         // drops the placeholder so records fall back to the source run.
         swapToPersisted(runId)
+        // Authoritative rows: see onFinished — a lost point event must not
+        // leave a hole in the records table after a stop.
+        await reconcileRowsFromDetail(runId)
         ElMessage.info('测速任务已停止')
       },
       onFinished: async () => {
@@ -324,6 +382,10 @@ export function useLiveRun() {
         // so the swap drops the placeholder and lets the source run (merged in
         // place) speak; the streamed rows carry over until hydrate lands.
         swapToPersisted(runId)
+        // The swap carries the streamed rows over; if the stream lost any
+        // point event along the way, replace them with the persisted points
+        // so the chips / progress / records table settle complete.
+        await reconcileRowsFromDetail(runId)
         if (live.value.firstErr) {
           // Circuit-breaker abort: the run ended early, "完成" would be a lie.
           ElMessage.error('测速任务已中止，结果仅供参考')
@@ -331,15 +393,29 @@ export function useLiveRun() {
           ElMessage.success(`测速任务完成 (${rowCount} 个测试点)`)
         }
       },
-      onError: (error) => {
+      onError: async (error) => {
         console.error('SSE error:', error)
-        ElMessage.error(`连接错误: ${error.message}`)
-        live.value.active = false
-        store.updateLiveRun({ id: null })
         if (eventSubscription) {
           eventSubscription()
           eventSubscription = null
         }
+        // A transport blip must not freeze the monitor on whatever survived
+        // the gap: if the run already settled server-side, adopt its rows;
+        // otherwise resubscribe (capped) so the live view resumes.
+        if (await settleFromDetail(runId)) {
+          sseErrorRetries = 0
+          return
+        }
+        sseErrorRetries += 1
+        if (sseErrorRetries > 5) {
+          ElMessage.error(`连接错误: ${error.message}`)
+          live.value.active = false
+          store.updateLiveRun({ id: null })
+          return
+        }
+        setTimeout(() => {
+          if (live.value.active || store.liveRun.id === runId) startEventSubscription(runId)
+        }, 1500)
       },
     })
   }

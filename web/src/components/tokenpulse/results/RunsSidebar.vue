@@ -137,9 +137,37 @@
                      below — they all read as themed popups now. -->
                 <el-tooltip :content="run.name" placement="top">
                   <span class="rc2-name"
-                    ><span class="rc2-mid">{{ run.modelId }}</span><span class="rc2-ts">{{ formatStampShort(run.createdAt) }}</span></span
+                    ><span class="rc2-mid">{{ run.modelId }}</span><span class="rc2-ts">{{
+                      run.status === 'done' ? formatStampShort(run.createdAt) : formatStampTime(run.createdAt)
+                    }}</span></span
                   >
                 </el-tooltip>
+                <!-- Status badge joins the title row's right cluster (beside
+                     the icon buttons) instead of stacking above the scenario
+                     chips: a cancelled run then keeps the card's two clean
+                     rows instead of inflating row 2 into a chip column. The
+                     inline stamp drops to time-only while the badge shows so
+                     the row keeps its room (the tooltip keeps the full stamp). -->
+                <el-tag
+                  v-if="run.status !== 'done'"
+                  class="rc2-status"
+                  :type="
+                    run.status === 'cancelled'
+                      ? 'warning'
+                      : run.status === 'running'
+                        ? 'info'
+                        : 'danger'
+                  "
+                  size="small"
+                >
+                  {{
+                    run.status === 'cancelled'
+                      ? '已取消'
+                      : run.status === 'running'
+                        ? '运行中'
+                        : '失败'
+                  }}
+                </el-tag>
               </el-col>
               <el-col :span="4" class="rc-del-col">
                 <!-- run 级重测入口已移除：重测一律从表内行级 ↻ / 重测失败档
@@ -166,7 +194,9 @@
                 </el-tooltip>
               </el-col>
             </el-row>
-            <!-- Row 2: metrics + scenario tags -->
+            <!-- Row 2: metrics on the left, scenario chips pinned to the
+                 right edge, both centred on one line. The status badge lives
+                 in the title row, so this row never splits. -->
             <el-row class="rc2-stats" justify="space-between" align="middle">
               <el-col :span="16" class="rc-metrics-col">
                 <span class="rc2-stat" style="color: var(--green)">
@@ -177,6 +207,8 @@
                   TTFT
                   <b>{{ getRunAvg(run)?.ttft ? formatDuration(getRunAvg(run)!.ttft) : '—' }}</b>
                 </span>
+              </el-col>
+              <el-col :span="8" class="rc-scens-col">
                 <!-- Scenario tags: the run's measured scenarios as compact
                      写作/开发 chips, straight from config.scenarios (seeded
                      from the list endpoint's scenario string, so they render
@@ -188,27 +220,6 @@
                     </el-tag>
                   </el-tooltip>
                 </span>
-              </el-col>
-              <el-col :span="8" class="rc-status-col">
-                <el-tag
-                  v-if="run.status !== 'done'"
-                  :type="
-                    run.status === 'cancelled'
-                      ? 'warning'
-                      : run.status === 'running'
-                        ? 'info'
-                        : 'danger'
-                  "
-                  size="small"
-                >
-                  {{
-                    run.status === 'cancelled'
-                      ? '已取消'
-                      : run.status === 'running'
-                        ? '运行中'
-                        : '失败'
-                  }}
-                </el-tag>
               </el-col>
             </el-row>
           </el-col>
@@ -282,7 +293,7 @@ import {
   Close,
   Edit,
 } from '@element-plus/icons-vue'
-import { formatDuration, formatStampShort, formatTps, scenarioShort } from '../format'
+import { formatDuration, formatStampShort, formatStampTime, formatTps, scenarioShort } from '../format'
 import { runAvg, type RunAvg } from '../avg'
 import { useTokenPulseStore, type Run } from '../store'
 

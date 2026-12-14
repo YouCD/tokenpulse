@@ -4,6 +4,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"tokenpulse/internal/bench"
 )
 
 // recv waits for one event from ch or fails the test on timeout.
@@ -51,6 +53,49 @@ func TestEventHubFanOut(t *testing.T) {
 			t.Errorf("subscriber %s: second event = %v, want finished", name, evt)
 		}
 	}
+}
+
+// TestEventHubReplaysCfgToLateSubscriber pins the start-race guarantee: the
+// engine emits "cfg" the moment Run() starts, but the browser only subscribes
+// after the POST /api/runs response lands and its EventSource is open. A
+// subscriber connecting after that emission must still receive cfg, or the
+// monitor never learns the run's tiers/scenarios and its progress chips and
+// expected totals stay empty (the regression the hub refactor introduced).
+func TestEventHubReplaysCfgToLateSubscriber(t *testing.T) {
+	hub := newEventHub()
+
+	// The engine's cfg broadcast lands while nobody is subscribed yet.
+	cfgEvt := map[string]any{"type": bench.EventCfg, "cfg": map[string]any{"contexts": []int{4096}}}
+	hub.broadcast(cfgEvt)
+
+	// The browser connects afterwards: cfg must be queued on its channel at
+	// connect time, ahead of anything broadcast later.
+	late, ok := hub.subscribe()
+	if !ok {
+		t.Fatal("subscribe on open hub failed")
+	}
+
+	// A second, later subscriber gets the same replay before live events.
+	later, ok := hub.subscribe()
+	if !ok {
+		t.Fatal("second late subscribe failed")
+	}
+	hub.broadcast(map[string]any{"type": "point", "seq": 1})
+	for name, ch := range map[string]chan any{"late": late, "later": later} {
+		if evt := recv(t, name, ch); !isCfgEvent(evt) {
+			t.Errorf("subscriber %s: first event = %v, want cfg replay", name, evt)
+		}
+		if evt := recv(t, name, ch); !isType(evt, "point") {
+			t.Errorf("subscriber %s: second event = %v, want point", name, evt)
+		}
+	}
+}
+
+func isCfgEvent(evt any) bool { return isType(evt, bench.EventCfg) }
+
+func isType(evt any, want string) bool {
+	m, ok := evt.(map[string]any)
+	return ok && m["type"] == want
 }
 
 // TestEventHubCloseSemantics covers the run-finished path: closeHub closes

@@ -8,12 +8,19 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/youcd/toolkit/log"
+	"tokenpulse/internal/bench"
 )
 
 // subscriberChannelBuf is the per-subscriber event buffer. Result events are
 // guaranteed delivery upstream (the engine blocks until they are accepted), so
 // this buffer only absorbs brief bursts between the hub and a slow client.
-const subscriberChannelBuf = 64
+// Preview frames are the flood source (one per streamed chunk), so the buffer
+// has to cover a multi-second stall of the client's main thread — at 64 slots
+// a busy tab could overflow it and lose a point event outright (the 11/12
+// incident). 256 slots keep the drop-instead-of-stall semantics but give the
+// client a much wider grace window; the frontend still reconciles any residual
+// gap from the REST detail API at settle.
+const subscriberChannelBuf = 256
 
 // eventHub fans one run's events out to every SSE subscriber. The engine emits
 // to a single channel; without a fan-out, two viewers of the same run would
@@ -23,6 +30,14 @@ type eventHub struct {
 	mu     sync.Mutex
 	closed bool
 	subs   map[chan any]struct{}
+	// cfg caches the run's "cfg" event. The engine emits cfg the instant
+	// Run() starts, but a browser only subscribes once the POST /api/runs
+	// response has landed and the EventSource is open — that race window
+	// would otherwise drop cfg for every subscriber, so the monitor never
+	// learns the run's tiers/scenarios and its progress chips and expected
+	// totals stay empty. Every subscriber is replayed the cached cfg at
+	// connect time, before any live event.
+	cfg any
 }
 
 func newEventHub() *eventHub {
@@ -40,6 +55,14 @@ func (h *eventHub) subscribe() (chan any, bool) {
 	}
 	ch := make(chan any, subscriberChannelBuf)
 	h.subs[ch] = struct{}{}
+	// Replay the cached cfg (emitted before this subscriber existed) so the
+	// client knows the run's shape even if it connected after Run() started.
+	if h.cfg != nil {
+		select {
+		case ch <- h.cfg:
+		default:
+		}
+	}
 	return ch, true
 }
 
@@ -63,6 +86,9 @@ func (h *eventHub) broadcast(evt any) {
 	defer h.mu.Unlock()
 	if h.closed {
 		return
+	}
+	if m, ok := evt.(map[string]any); ok && m["type"] == bench.EventCfg {
+		h.cfg = evt
 	}
 	for ch := range h.subs {
 		select {

@@ -1358,12 +1358,15 @@ bold label */
   white-space: nowrap;
 }
 
-/* Scenario chips on the run card's metrics row: same compact rhythm as the
+/* Scenario chips on the run card's chip column: same compact rhythm as the
    detail panel's .scen-tags (EP's small tag is 24px tall against an 11px
-   stat line, which would inflate the row). */
+   stat line, which would inflate the row). Wraps right-aligned so a run
+   measuring several scenarios stays inside the narrow column. */
 .rc2-scens {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 4px;
   flex: none;
 }
@@ -1375,14 +1378,23 @@ bold label */
   line-height: 16px;
 }
 
-/* Status column: right-aligned slot for the non-done status tag
-   (已取消/运行中/失败). Renamed from .rc-time-col when the timestamp was
-   removed — the card title already carries it. */
-.rc-status-col {
+/* Right-hand slot of the metrics row: scenario chips pinned to the right
+   edge and centred against the stats line. */
+.rc-scens-col {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 8px;
+}
+
+/* Status badge in the title row's right cluster, beside the icon buttons:
+   never shrinks, and keeps the compact chip rhythm so the 12.5px title line
+   stays the dominant element of the row. */
+.rc2-status {
+  flex: none;
+  height: 18px;
+  padding: 0 6px;
+  font-size: 11px;
+  line-height: 16px;
 }
 
 .runcard:hover {

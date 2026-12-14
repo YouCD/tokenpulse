@@ -104,7 +104,7 @@
           type="textarea"
           :rows="4"
           placeholder="硬件、量化方式、观察结论…"
-          maxlength="300"
+          maxlength="1000"
           show-word-limit
           @change="updateRunNote"
         />
