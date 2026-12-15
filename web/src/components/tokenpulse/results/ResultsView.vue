@@ -7,12 +7,14 @@
       </div>
     </div>
 
-    <div class="results-grid">
+    <div class="results-grid" :class="{ 'side-collapsed': !!props.ui.runsCollapsed }">
       <!-- Left Column: Runs List -->
       <aside class="side-col">
         <RunsSidebar
           :runs="props.runs"
           :ui="props.ui"
+          :collapsed="!!props.ui.runsCollapsed"
+          @toggle-collapse="props.ui.runsCollapsed = !props.ui.runsCollapsed"
           @select-run="$emit('select-run', $event)"
           @toggle-compare="$emit('toggle-compare', $event)"
           @export-run="$emit('export-run', $event)"

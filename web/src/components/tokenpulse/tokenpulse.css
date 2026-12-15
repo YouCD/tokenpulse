@@ -520,7 +520,9 @@ default header margin */
   grid-template-columns: 46px minmax(0, 1fr);
 }
 
-.config-panel.collapsed .el-card__header {
+/* .el-card prefix: App.vue's scoped :deep(.config-panel .el-card__header)
+   sets 16px side padding at equal specificity and wins source order. */
+.el-card.config-panel.collapsed .el-card__header {
   padding: 8px 6px;
 }
 
@@ -528,6 +530,7 @@ default header margin */
   flex-direction: column;
   align-items: center;
   gap: 6px;
+  flex-wrap: nowrap;
 }
 
 .config-panel.collapsed .p-head > .el-icon,
@@ -549,7 +552,7 @@ default header margin */
   overflow: hidden;
 }
 
-.config-panel.collapsed .el-card__header {
+.el-card.config-panel.collapsed .el-card__header {
   overflow: hidden;
 }
 
@@ -1341,6 +1344,73 @@ bold label */
   grid-template-columns: 352px minmax(0, 1fr);
   gap: 16px;
   align-items: start;
+}
+
+/* Folded runs rail: same 46px strip treatment as the bench config rail —
+   caret + vertical label stay reachable, the list gives its width to the
+   detail column. The class lives on the grid so the column width changes
+   with the card, not just its content. */
+.results-grid.side-collapsed {
+  grid-template-columns: 46px minmax(0, 1fr);
+}
+
+/* .el-card prefix: App.vue's scoped :deep(.runs-panel .el-card__header)
+   sets 16px side padding at equal specificity and wins source order, so the
+   collapsed rule needs one more class to take the rail width back. */
+.el-card.runs-panel.collapsed .el-card__header {
+  padding: 8px 6px;
+  overflow: hidden;
+}
+
+/* html-to-image bakes computed styles into a static SVG image, where CSS
+   animations never advance: a `both`-filled entrance animation (rise/viewIn)
+   would sit on its first keyframe (opacity 0) and paint the snapshot blank.
+   Kill animations on the captured subtree for the duration of the capture. */
+.tp-capturing,
+.tp-capturing * {
+  animation: none !important;
+}
+
+/* Icon-only caret on the rail: fixed 36px square with a soft 12px radius so
+   it fits the 46px strip and reads as a rounded-rect button (user spec). */
+/* Obscured caret (user spec): the button is deliberately wider than the
+   rail's content box and pinned to its left edge, so the header's
+   overflow:hidden clips the right border at the card edge — border reads
+   visible on left/top/bottom and cut off on the right, like the original
+   bench rail. */
+.runs-panel.collapsed .cfg-collapse-btn,
+.config-panel.collapsed .cfg-collapse-btn {
+  width: 44px;
+  height: 36px;
+  padding: 0;
+  justify-content: center;
+  border-radius: 12px;
+  align-self: flex-start;
+}
+
+.runs-panel.collapsed .cfg-collapse-btn .el-icon,
+.config-panel.collapsed .cfg-collapse-btn .el-icon {
+  font-size: 16px;
+}
+
+.runs-panel.collapsed .p-head {
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 0;
+  /* nowrap: the caret is deliberately wider than the content box (see
+     .cfg-collapse-btn below); wrapping would push it into a second column. */
+  flex-wrap: nowrap;
+}
+
+.runs-panel.collapsed .p-head > .el-icon,
+.runs-panel.collapsed .p-head > div,
+.runs-panel.collapsed .p-head > .spacer {
+  display: none;
+}
+
+.runs-panel.collapsed .el-card__body {
+  display: none;
 }
 
 .runs-toolbar {
@@ -2248,6 +2318,12 @@ bold label */
   }
 
   .results-grid {
+    grid-template-columns: 1fr;
+  }
+
+  /* Narrow screens stack the sidebar above the details; the folded rail is
+     meaningless there, so the collapse class becomes a no-op. */
+  .results-grid.side-collapsed {
     grid-template-columns: 1fr;
   }
 

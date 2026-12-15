@@ -1,5 +1,5 @@
 <template>
-  <el-card class="panel context-panel" shadow="never">
+  <el-card ref="panelRef" class="panel context-panel" shadow="never">
     <template #header>
       <div class="p-head">
         <el-icon><TrendCharts /></el-icon>
@@ -8,6 +8,10 @@
           <div class="p-title">按上下文长度浏览</div>
         </div>
         <span class="spacer"></span>
+        <el-button size="small" :loading="sharing" @click="sharePanel">
+          <el-icon><Share /></el-icon>
+          分享
+        </el-button>
       </div>
     </template>
 
@@ -91,7 +95,9 @@
 // panels, and the detail / error tables. Owns the scenarioFilter state; the
 // length tab lives in the shared UI state (props.ui.lengthTab).
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
-import { TrendCharts } from '@element-plus/icons-vue'
+import { TrendCharts, Share } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
+import { toPng } from 'html-to-image'
 import { formatLength, formatTps, scenarioShort } from '../format'
 import { runAvg, type RunAvg } from '../avg'
 import type { Run } from '../store'
@@ -208,6 +214,71 @@ function getLenAvgScoped(run: Run, len: number): any {
 function handleRowClick(row: Row) {
   // Emit event to show drawer with request details
   console.log('Row clicked:', row)
+}
+
+// Share button: rasterize this panel (html-to-image embeds the ECharts
+// canvases via toDataURL and lets the browser render the modern CSS as-is)
+// and hand the PNG to the OS share sheet when the browser supports file
+// sharing; otherwise fall back to downloading it.
+const panelRef = ref<any>()
+const sharing = ref(false)
+
+function shareFileName(): string {
+  const sc = scenarioFilter.value ? scenarioShort(scenarioFilter.value) : '全部'
+  const tab =
+    props.ui.lengthTab === 'avg' ? '综合平均' : formatLength(Number(props.ui.lengthTab))
+  const name = (props.run?.name || 'run').replace(/\s+/g, '-')
+  return `tokenpulse-${name}-${sc}-${tab}.png`
+}
+
+async function sharePanel() {
+  const el = panelRef.value?.$el as HTMLElement | undefined
+  if (!el || sharing.value) return
+  sharing.value = true
+  try {
+    // The card paints a gradient over the page bg; fill the canvas with the
+    // page color so the PNG reads like the screen in either theme.
+    const base = {
+      pixelRatio: 2,
+      backgroundColor: getComputedStyle(document.body).backgroundColor || '#05070d',
+    }
+    // html-to-image embeds webfonts by re-fetching the Google Fonts CSS and
+    // files; when the CDN is unreachable that rejects and kills the snapshot.
+    // Only embed when the page actually loaded the faces (then the fetch hits
+    // the HTTP cache), and retry font-free if embedding still fails.
+    const fontsLoaded = !!document.fonts?.check?.('12px "JetBrains Mono"')
+    // Entrance animations would restart at opacity 0 inside the static SVG
+    // snapshot; suppress them for the capture (see .tp-capturing in css).
+    el.classList.add('tp-capturing')
+    let dataUrl: string
+    try {
+      dataUrl = await toPng(el, { ...base, skipFonts: !fontsLoaded })
+    } catch {
+      dataUrl = await toPng(el, { ...base, skipFonts: true })
+    } finally {
+      el.classList.remove('tp-capturing')
+    }
+    const blob = await (await fetch(dataUrl)).blob()
+    const file = new File([blob], shareFileName(), { type: 'image/png' })
+    if (navigator.canShare?.({ files: [file] })) {
+      await navigator.share({ files: [file], title: 'TokenPulse · Context Browser' })
+    } else {
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = file.name
+      a.click()
+      // Revoke only after the download has started; revoking synchronously
+      // can cancel the blob fetch in some browsers.
+      setTimeout(() => URL.revokeObjectURL(url), 4000)
+      ElMessage.success('浏览器不支持直接分享，已下载截图 PNG')
+    }
+  } catch (err: any) {
+    // AbortError = the user dismissed the share sheet; not an error to report.
+    if (err?.name !== 'AbortError') ElMessage.error('截图分享失败：' + (err?.message || err))
+  } finally {
+    sharing.value = false
+  }
 }
 
 function getLenAverages(

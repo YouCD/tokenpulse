@@ -18,6 +18,7 @@
     "axios": "^1.7.0",
     "echarts": "^5.5.0",
     "element-plus": "^2.9.0",
+    "html-to-image": "^1.11.13",
     "pinia": "^4.1.0",
     "vue": "^3.5.0",
     "vue-router": "^4.6.5",

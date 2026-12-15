@@ -1,5 +1,5 @@
 <template>
-  <el-card class="panel runs-panel" shadow="never">
+  <el-card class="panel runs-panel" :class="{ collapsed: props.collapsed }" shadow="never">
     <template #header>
       <div class="p-head">
         <el-icon><List /></el-icon>
@@ -7,6 +7,19 @@
           <div class="p-kicker">Data Groups</div>
           <div class="p-title">数据组</div>
         </div>
+        <span class="spacer"></span>
+        <!-- Fold/expand toggle, same treatment as the bench config rail (see
+             .results-grid.side-collapsed): folded, the column becomes a 46px
+             strip so the detail panels get the full width. -->
+        <el-tooltip
+          :content="props.collapsed ? '展开数据组' : '折叠数据组'"
+          placement="top"
+        >
+          <el-button class="cfg-collapse-btn" size="small" @click="emit('toggle-collapse')">
+            <el-icon><component :is="props.collapsed ? ArrowRight : ArrowLeft" /></el-icon>
+          </el-button>
+        </el-tooltip>
+        <span v-if="props.collapsed" class="rail-label">数据组</span>
       </div>
     </template>
 
@@ -273,6 +286,8 @@ import { ref, computed, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   List,
+  ArrowLeft,
+  ArrowRight,
   Search,
   Switch,
   Delete,
@@ -291,10 +306,13 @@ const store = useTokenPulseStore()
 const props = defineProps<{
   runs: Run[]
   ui: any
+  /** Folded to the narrow rail (owned by ui.runsCollapsed in the store). */
+  collapsed?: boolean
 }>()
 
 const emit = defineEmits<{
   'select-run': [string]
+  'toggle-collapse': []
   'toggle-compare': [string]
   'export-run': [string]
   'delete-run': [string]
