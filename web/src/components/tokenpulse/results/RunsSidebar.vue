@@ -124,30 +124,25 @@
             <el-checkbox v-model="runBulkSelection[run.id]" @click.stop class="cbx" />
           </el-col>
           <el-col :span="22" class="rc-right-col">
-            <!-- Row 1: name + delete -->
+            <!-- Row 1: the model id owns the whole line. Time, badge and the
+                 action rows sit below so none of them competes with the id
+                 for width (the id is what users scan the list by). -->
             <el-row class="rc2-top" justify="space-between" align="middle">
-              <el-col :span="20" class="rc-name-col">
-                <!-- Rendered in parts rather than as the derived run.name string:
-                     the timestamp gets its own dim mono styling, while the model
-                     id keeps the semibold display face. Both parts come from the
-                     same sources runTitleParts uses, so the text is identical. -->
-                <!-- Wrapped in el-tooltip rather than a native title attr:
-                     native tooltips ignore the page theme, so the bubble stayed
-                     light-on-light in light mode. Same for the icon buttons
-                     below — they all read as themed popups now. -->
-                <el-tooltip :content="run.name" placement="top">
-                  <span class="rc2-name"
-                    ><span class="rc2-mid">{{ run.modelId }}</span><span class="rc2-ts">{{
-                      run.status === 'done' ? formatStampShort(run.createdAt) : formatStampTime(run.createdAt)
-                    }}</span></span
-                  >
-                </el-tooltip>
-                <!-- Status badge joins the title row's right cluster (beside
-                     the icon buttons) instead of stacking above the scenario
-                     chips: a cancelled run then keeps the card's two clean
-                     rows instead of inflating row 2 into a chip column. The
-                     inline stamp drops to time-only while the badge shows so
-                     the row keeps its room (the tooltip keeps the full stamp). -->
+              <el-col :span="24" class="rc-name-col">
+                <!-- No hover bubble on the name: the id is already fully
+                     visible on the card, the tooltip only added noise. -->
+                <span class="rc2-name"><span class="rc2-mid">{{ run.modelId }}</span></span>
+              </el-col>
+            </el-row>
+            <!-- Row 2: timestamp left; status badge then scenario chips on the
+                 right (badge ahead of the chips, same 18px chip rhythm). run
+                 级重测入口已移除：重测一律从表内行级 ↻ / 重测失败档按钮发起。
+                 The stamp keeps the full date+time face for every status: the
+                 badge lives in this row now, so it no longer squeezes the
+                 stamp out of the title row. -->
+            <el-row class="rc2-meta" justify="space-between" align="middle">
+              <span class="rc-meta-ts">{{ formatStampShort(run.createdAt) }}</span>
+              <span class="rc2-meta-right">
                 <el-tag
                   v-if="run.status !== 'done'"
                   class="rc2-status"
@@ -168,35 +163,20 @@
                         : '失败'
                   }}
                 </el-tag>
-              </el-col>
-              <el-col :span="4" class="rc-del-col">
-                <!-- run 级重测入口已移除：重测一律从表内行级 ↻ / 重测失败档
-                     按钮发起，侧栏卡片只留导出与删除。 -->
-                <el-tooltip content="导出这组数据为 CSV" placement="top">
-                  <el-button
-                    class="rc-exp"
-                    size="small"
-                    text
-                    @click.stop="$emit('export-run', run.id)"
-                  >
-                    <el-icon><Download /></el-icon>
-                  </el-button>
-                </el-tooltip>
-                <el-tooltip content="删除这组数据" placement="top">
-                  <el-button
-                    class="rc-del"
-                    size="small"
-                    text
-                    @click.stop="$emit('delete-run', run.id)"
-                  >
-                    <el-icon><Delete /></el-icon>
-                  </el-button>
-                </el-tooltip>
-              </el-col>
+                <!-- Scenario tags: the run's measured scenarios as compact
+                     写作/开发 chips, straight from config.scenarios (seeded
+                     from the list endpoint's scenario string, so they render
+                     before the detail rows are hydrated). -->
+                <span v-if="runScenariosOf(run).length" class="rc2-scens">
+                  <el-tag v-for="sc in runScenariosOf(run)" :key="sc" size="small" type="primary">
+                    {{ scenarioShort(sc) }}
+                  </el-tag>
+                </span>
+              </span>
             </el-row>
-            <!-- Row 2: metrics on the left, scenario chips pinned to the
-                 right edge, both centred on one line. The status badge lives
-                 in the title row, so this row never splits. -->
+            <!-- Row 3: metrics on the left, export/delete cluster pinned to
+                 the right edge. The status badge lives in the title row, so
+                 this row never splits. -->
             <el-row class="rc2-stats" justify="space-between" align="middle">
               <el-col :span="16" class="rc-metrics-col">
                 <span class="rc2-stat" style="color: var(--green)">
@@ -208,18 +188,27 @@
                   <b>{{ getRunAvg(run)?.ttft ? formatDuration(getRunAvg(run)!.ttft) : '—' }}</b>
                 </span>
               </el-col>
-              <el-col :span="8" class="rc-scens-col">
-                <!-- Scenario tags: the run's measured scenarios as compact
-                     写作/开发 chips, straight from config.scenarios (seeded
-                     from the list endpoint's scenario string, so they render
-                     before the detail rows are hydrated). -->
-                <span v-if="runScenariosOf(run).length" class="rc2-scens">
-                  <el-tooltip v-for="sc in runScenariosOf(run)" :key="sc" :content="sc" placement="top">
-                    <el-tag size="small" type="primary">
-                      {{ scenarioShort(sc) }}
-                    </el-tag>
-                  </el-tooltip>
-                </span>
+              <el-col :span="8" class="rc-del-col">
+                <!-- Export keeps its hint (the CSV action is less obvious
+                     than the trash icon); delete stays bare. -->
+                <el-tooltip content="导出这组数据为 CSV" placement="top">
+                  <el-button
+                    class="rc-exp"
+                    size="small"
+                    text
+                    @click.stop="$emit('export-run', run.id)"
+                  >
+                    <el-icon><Download /></el-icon>
+                  </el-button>
+                </el-tooltip>
+                <el-button
+                  class="rc-del"
+                  size="small"
+                  text
+                  @click.stop="$emit('delete-run', run.id)"
+                >
+                  <el-icon><Delete /></el-icon>
+                </el-button>
               </el-col>
             </el-row>
           </el-col>
@@ -293,7 +282,7 @@ import {
   Close,
   Edit,
 } from '@element-plus/icons-vue'
-import { formatDuration, formatStampShort, formatStampTime, formatTps, scenarioShort } from '../format'
+import { formatDuration, formatStampShort, formatTps, scenarioShort } from '../format'
 import { runAvg, type RunAvg } from '../avg'
 import { useTokenPulseStore, type Run } from '../store'
 

@@ -1456,9 +1456,17 @@ bold label */
   justify-content: flex-end;
 }
 
-/* Status badge in the title row's right cluster, beside the icon buttons:
-   never shrinks, and keeps the compact chip rhythm so the 12.5px title line
-   stays the dominant element of the row. */
+/* Run card row 2's right cluster: status badge ahead of the scenario chips,
+   one flex line so both keep their compact 18px chip rhythm. */
+.rc2-meta-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+/* Status badge: never shrinks, and keeps the compact chip rhythm so the 12.5px
+   id line on row 1 stays the dominant element of the card. */
 .rc2-status {
   flex: none;
   height: 18px;
@@ -1520,20 +1528,19 @@ bold label */
   white-space: nowrap;
 }
 
-/* Timestamp inside the run title: dim mono at display size, weight 400 so
-   the model id stays the visually dominant part of the line. */
-.rc2-ts {
+/* Run card row 2: timestamp left, export/delete cluster right. Dim mono at
+   the smaller display size — the id on row 1 stays the dominant element. */
+.rc2-meta {
+  flex-wrap: nowrap;
+  align-items: center;
+}
+
+.rc-meta-ts {
   font-family: var(--mono);
   font-size: 10.5px;
   font-weight: 400;
   color: var(--faint);
-  letter-spacing: 0;
-  flex: none;
   white-space: nowrap;
-  /* Park the timestamp at the right edge of the title row; padding keeps a
-     minimal breath gap when the model id is short enough to not truncate. */
-  margin-left: auto;
-  padding-left: 6px;
 }
 
 .rc2-stat {

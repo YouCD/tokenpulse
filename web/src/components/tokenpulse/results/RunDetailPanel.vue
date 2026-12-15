@@ -70,11 +70,9 @@
              read "qwen4-35b-a3b · creative, code" while writing to a
              different column than the label claimed. -->
         <span v-if="runScenarios.length" class="scen-tags">
-          <el-tooltip v-for="sc in runScenarios" :key="sc" :content="sc" placement="top">
-            <el-tag size="small" type="primary">
-              {{ scenarioShort(sc) }}
-            </el-tag>
-          </el-tooltip>
+          <el-tag v-for="sc in runScenarios" :key="sc" size="small" type="primary">
+            {{ scenarioShort(sc) }}
+          </el-tag>
         </span>
       </div>
       <div class="meta-l">服务商 / 接口</div>

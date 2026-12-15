@@ -71,18 +71,6 @@ export function formatStampShort(ts: number): string {
   )}`
 }
 
-/**
- * Time face ("HH:mm:ss") of an epoch-milliseconds timestamp: the sidebar
- * card drops the date part while a status badge sits in the title row's
- * right cluster, but keeps the wall-clock instant — same-day runs are still
- * told apart by it, and the full stamp stays in the title tooltip.
- */
-export function formatStampTime(ts: number): string {
-  const d = new Date(ts)
-  const p = (n: number) => String(n).padStart(2, '0')
-  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
-}
-
 /** Clock face (HH:MM:SS local) for a Unix-seconds timestamp: scenario spans
  *  read as a wall-clock window ("21:33:05 → 21:34:12"), not a full stamp.
  *  0 renders as an em dash so missing timestamps stay visible as missing. */
