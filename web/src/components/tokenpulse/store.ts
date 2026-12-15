@@ -39,6 +39,18 @@ export interface RunGroup {
   runIds: string[]
 }
 
+/** 一个属性过滤条件（attr=key:value），多个条件 AND。 */
+export interface MetaFilter {
+  key: string
+  value: string
+}
+
+/** 属性分面：服务端聚合的键值候选（筛选下拉与编辑器候选共用）。
+ *  线上形态见 GET /api/meta/facets。 */
+export interface MetaFacets {
+  keys: { key: string; values: { value: string; count: number }[] }[]
+}
+
 export interface UIState {
   view: string
   resultRunId: string | null
@@ -48,6 +60,8 @@ export interface UIState {
   search: string
   sort: string
   groupBy: string
+  /** 服务端属性过滤（?attr=key:value，AND）；持久化，刷新后保留。 */
+  metaFilters: MetaFilter[]
   bulk: string[]
   presets: any[]
   /** Bench config sidebar folded to its narrow rail (persisted). */
@@ -83,6 +97,9 @@ export interface Run {
    *  original is the only way to tell a real annotation from the fallback. */
   backendModelId: string
   note: string
+  /** Run 级自由键值属性（engine/gpu/量化…）。键开放，加维度就是加键；
+   *  无属性时为空对象。写入走 annotate（整体替换语义）。 */
+  meta: Record<string, string>
   createdAt: number
   // 'cancelled' comes from a backend 'stopped' run; App.vue's run mapper produces it.
   status: 'pending' | 'running' | 'done' | 'error' | 'cancelled'
@@ -169,6 +186,7 @@ export const useTokenPulseStore = defineStore('tokenpulse', () => {
     search: '',
     sort: 'newest',
     groupBy: 'none',
+    metaFilters: [],
     bulk: [],
     presets: [],
     configCollapsed: false,
@@ -233,6 +251,31 @@ export const useTokenPulseStore = defineStore('tokenpulse', () => {
         /* ignore */
       }
     },
+  )
+
+  // Persist the attribute filter: it is a workspace state like the selected
+  // run — a refresh should not silently widen the list back to everything.
+  const METAF_KEY = 'tokenpulse-meta-filters'
+  try {
+    const savedMetaF = JSON.parse(localStorage.getItem(METAF_KEY) || 'null')
+    if (Array.isArray(savedMetaF)) {
+      ui.value.metaFilters = savedMetaF.filter(
+        (f: any) => f && typeof f.key === 'string' && typeof f.value === 'string',
+      )
+    }
+  } catch {
+    /* private mode / corrupt blob — start unfiltered */
+  }
+  watch(
+    () => ui.value.metaFilters,
+    (v) => {
+      try {
+        localStorage.setItem(METAF_KEY, JSON.stringify(v || []))
+      } catch {
+        /* ignore */
+      }
+    },
+    { deep: true },
   )
 
   // Persist the selected run so a refresh re-opens its detail panel
@@ -329,6 +372,13 @@ export const useTokenPulseStore = defineStore('tokenpulse', () => {
     }
   }
   watch(runs, persistAnnotations, { deep: true })
+
+  // ===== Run attribute facets (GET /api/meta/facets) =====
+  // 键值候选由服务端聚合（含计数），筛选下拉与属性编辑器候选共用。
+  const metaFacets = ref<MetaFacets>({ keys: [] })
+  function setMetaFacets(f: MetaFacets) {
+    metaFacets.value = f
+  }
 
   // ===== Custom run groups (persisted in the backend) =====
   const groups = ref<RunGroup[]>([])
@@ -539,6 +589,8 @@ export const useTokenPulseStore = defineStore('tokenpulse', () => {
     // State
     providers,
     runs,
+    metaFacets,
+    setMetaFacets,
     groups,
     createGroup,
     renameGroup,

@@ -64,6 +64,11 @@
           管理分组
         </el-button>
       </div>
+      <!-- 属性筛选（服务端）：共享级联组件，绑定全局 ui.metaFilters，
+           与对比页入口同一状态。没有属性时组件自隐藏，整行不留空壳。 -->
+      <div v-if="store.metaFacets.keys.length" class="tb-row">
+        <MetaFilterCascader />
+      </div>
     </div>
 
     <!-- Bulk Action Bar: one compact row. The sidebar column is ~350px wide,
@@ -149,6 +154,7 @@
             <!-- Row 2: timestamp left; status badge then scenario chips on the
                  right (badge ahead of the chips, same 18px chip rhythm). run
                  级重测入口已移除：重测一律从表内行级 ↻ / 重测失败档按钮发起。
+                 属性 chips 不挤这一行，见下面的独立 .rc2-metas 行。
                  The stamp keeps the full date+time face for every status: the
                  badge lives in this row now, so it no longer squeezes the
                  stamp out of the title row. -->
@@ -237,6 +243,27 @@
                 </el-button>
               </el-col>
             </el-row>
+            <!-- 属性 chips 放卡片最后一行：第二行已经和戳记/状态徽/场景 chips
+                 抢宽度，挤进去只会把 engine/gpu 截成 "eigine:shal"——恰好藏掉
+                 chips 存在的全部理由；而环境属性是注记不是主指标，压在数字行
+                 下面当脚注最不打架。直出 2 个 + 其余折叠进 +N。 -->
+            <div v-if="metaChipsOf(run).shown.length" class="rc2-metas">
+              <!-- 值再长 chip 也不超过行宽：省略号截断，完整键值进悬停
+                   tooltip——无 tooltip 的截断是旧病，带 tooltip 的截断是妥协。 -->
+              <el-tooltip
+                v-for="m in metaChipsOf(run).shown"
+                :key="m.key"
+                :content="`${m.key}: ${m.value}`"
+                placement="top"
+              >
+                <el-tag size="small" type="success">
+                  {{ m.key }}:{{ m.value }}
+                </el-tag>
+              </el-tooltip>
+              <el-tooltip v-if="metaChipsOf(run).rest" :content="metaChipsOf(run).restText" placement="top">
+                <el-tag size="small" type="success">+{{ metaChipsOf(run).rest }}</el-tag>
+              </el-tooltip>
+            </div>
           </el-col>
         </el-row>
       </div>
@@ -313,6 +340,7 @@ import {
 import { formatStampShort, formatTps, scenarioShort } from '../format'
 import { runAvg, type RunAvg } from '../avg'
 import { useTokenPulseStore, type Run } from '../store'
+import MetaFilterCascader from '../common/MetaFilterCascader.vue'
 
 const store = useTokenPulseStore()
 
@@ -390,7 +418,10 @@ const visibleRuns = computed(() => {
   const q = (props.ui.search || '').trim().toLowerCase()
   if (q) {
     list = list.filter((r) =>
-      [r.name, r.modelId, r.note, r.providerName].join(' ').toLowerCase().includes(q),
+      [r.name, r.modelId, r.note, r.providerName, ...Object.values(r.meta || {})]
+        .join(' ')
+        .toLowerCase()
+        .includes(q),
     )
   }
 
@@ -419,6 +450,20 @@ function runScenariosOf(run: Run): string[] {
   const configured = run.config?.scenarios || []
   if (configured.length) return configured
   return [...new Set((run.rows || []).map((r: any) => r.scenario).filter(Boolean))].sort()
+}
+
+// ===== Attribute (meta) filter & chips =====
+
+/** 卡片上的属性 chips：最多直出 2 个，其余折叠进 +N。 */
+function metaChipsOf(run: Run) {
+  const entries = Object.entries(run.meta || {})
+  const shown = entries.slice(0, 2).map(([key, value]) => ({ key, value }))
+  const rest = entries.slice(2)
+  return {
+    shown,
+    rest: rest.length,
+    restText: rest.map(([k, v]) => `${k}:${v}`).join('、'),
+  }
 }
 
 // ===== Bulk selection =====

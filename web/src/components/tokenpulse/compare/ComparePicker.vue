@@ -29,6 +29,12 @@
         <el-icon><Plus /></el-icon>
         保存当前组合
       </el-button>
+      <!-- 属性筛选入口：与结果侧栏共享全局 ui.metaFilters，
+           没有属性时组件自隐藏，预设行不留空位。 -->
+      <span class="spacer"></span>
+      <div class="cmp-metafilter">
+        <MetaFilterCascader />
+      </div>
     </div>
 
     <!-- Run Chips -->
@@ -81,17 +87,21 @@
 import { reactive, computed } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Switch, Plus, CircleClose, ArrowRight } from '@element-plus/icons-vue'
-import { formatStamp } from '../format'
+import { formatStamp, metaLine } from '../format'
 import { useTokenPulseStore, type Run } from '../store'
+import MetaFilterCascader from '../common/MetaFilterCascader.vue'
 
 const store = useTokenPulseStore()
 
 /** Chip tooltip: the run's note (备注) — the one field that tells two
- *  same-model runs apart at a glance. Falls back to the timestamp when no
- *  note has been written, so the tooltip is never empty. */
+ *  same-model runs apart at a glance — plus the free-form kv attributes
+ *  (engine/gpu …) on their own line, since the chip face only carries
+ *  model + stamp. Falls back to the timestamp when no note, never empty. */
 function tooltipOf(run: Run): string {
-  const note = (run.note || '').trim()
-  return note || formatStamp(run.createdAt)
+  const lines = [(run.note || '').trim() || formatStamp(run.createdAt)]
+  const m = metaLine(run.meta)
+  if (m) lines.push(m)
+  return lines.join('\n')
 }
 
 const props = defineProps<{

@@ -270,6 +270,9 @@ export function useLiveRun() {
             providerName: cfg.providerName || '—',
             baseUrl: cfg.baseUrl || '—',
             note: '',
+            // 运行中的 run 还没有属性（属性是测完在详情页加的）；占位保持
+            // Run 形状完整，hydrate 后被后端值覆盖。
+            meta: {},
             createdAt: Date.now(),
             status: 'running',
             modelId: point.model || cfg.models?.[0] || '',
@@ -590,6 +593,7 @@ export function useLiveRun() {
         baseUrl: cfg.gateway_url || '',
         modelId: cfg.models?.[0] || '',
         backendModelId: cfg.models?.[0] || '',
+        meta: {}, // 占位：重测 run 的属性以 hydrate/annotate 结果为准
         note: '',
         createdAt: Date.now(),
         status: 'running',

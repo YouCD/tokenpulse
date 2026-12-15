@@ -131,6 +131,8 @@ type RunSummary struct {
 	Status       string  `json:"status"`
 	ModelID      string  `json:"model_id"`
 	Note         string  `json:"note"`
+	// Meta 是 run 级自由键值属性（engine/gpu/量化…）；无属性时省略。
+	Meta         map[string]string `json:"meta,omitempty"`
 }
 
 // Config represents the configuration for a benchmark run

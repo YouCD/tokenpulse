@@ -187,8 +187,17 @@ func (mr *MatrixRunner) runAndRecordPoint(
 			mr.results.RunID, seq, total, pointLabel(model, scenario, ctxTier, conc, rep),
 			point.PromptTokens, point.TTFTS, point.PrefillTokS, point.DecodeTokS, outTokens(point), point.TotalS)
 	} else {
+		// The reason lives on the requests (pointErrors aggregates them for the
+		// log); persist it on the point too, else the failure table's 错误信息
+		// column reads an empty point.Err and operators retry blind — run
+		// 1797311033630705399 rechecked the same empty-output tier 4× with no
+		// reason visible anywhere in the UI.
+		msg := pointErrors(point)
+		if point.Err == "" {
+			point.Err = msg
+		}
 		log.GetLogger().Warnf("run %s: [%d/%d] point FAILED %s — %s",
-			mr.results.RunID, seq, total, pointLabel(model, scenario, ctxTier, conc, rep), pointErrors(point))
+			mr.results.RunID, seq, total, pointLabel(model, scenario, ctxTier, conc, rep), msg)
 	}
 
 	mr.mu.Lock()

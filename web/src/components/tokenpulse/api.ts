@@ -20,6 +20,8 @@ export interface ApiRun {
   status: string
   model_id: string
   note: string
+  /** Run 级自由键值属性（engine/gpu/量化…）；无属性时省略。 */
+  meta?: Record<string, string>
 }
 
 /** Wire shape of models.Config (POST /api/runs body, run detail config). */

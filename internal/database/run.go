@@ -61,6 +61,10 @@ type BenchmarkRun struct {
 	// User annotations (persisted corrections made in the UI)
 	ModelID string `gorm:"size:200"`
 	Note    string `gorm:"type:text"`
+	// Meta 是 run 级自由键值属性（JSON object，值一律为字符串）：
+	// {"engine":"vLLM","gpu":"A100",…}。键开放——加维度就是加键，不改
+	// schema。空串 = 无属性（历史行的规范形态）；查询侧用 json_valid 守卫。
+	Meta string `gorm:"type:text"`
 
 	// Metadata
 	CreatedAt time.Time `gorm:"autoCreateTime"`
@@ -90,8 +94,42 @@ func GetRun(runID string) (*BenchmarkRun, error) {
 	return &run, nil
 }
 
-// ListRuns lists all benchmark runs with optional filtering
-func ListRuns(limit int, offset int, status string) ([]BenchmarkRun, int64, error) {
+// MetaAttr 是一个属性过滤条件（attr=key:value 查询参数解析而来）。
+// 键在 server 层校验过字符集（见 runs.go 的 metaKeyRe），值原样比较。
+type MetaAttr struct {
+	Key   string
+	Value string
+}
+
+// ParseMetaJSON 解析 meta 列；空串/NULL/坏 JSON 一律返回 nil（无属性）。
+// 写入侧只写合法 JSON object，这里只兜历史脏数据。
+func ParseMetaJSON(s string) map[string]string {
+	if s == "" {
+		return nil
+	}
+	var m map[string]string
+	if err := json.Unmarshal([]byte(s), &m); err != nil {
+		return nil
+	}
+	return m
+}
+
+// MetaJSON 序列化属性映射；空映射存空串（"无属性"的规范形态）。
+func MetaJSON(m map[string]string) string {
+	if len(m) == 0 {
+		return ""
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+// ListRuns lists all benchmark runs with optional filtering.
+// attrs 是 AND 语义的属性过滤：json_extract(meta,'$.key') = value；
+// json_valid 守卫历史空串/坏 JSON 行，否则整条查询报 malformed JSON。
+func ListRuns(limit int, offset int, status string, attrs []MetaAttr) ([]BenchmarkRun, int64, error) {
 	var runs []BenchmarkRun
 	var total int64
 
@@ -104,6 +142,13 @@ func ListRuns(limit int, offset int, status string) ([]BenchmarkRun, int64, erro
 
 	if status != "" {
 		query = query.Where("status = ?", status)
+	}
+
+	for _, a := range attrs {
+		query = query.Where(
+			"json_valid(COALESCE(meta,'')) AND json_extract(meta, ?) = ?",
+			fmt.Sprintf(`$."%s"`, a.Key), a.Value,
+		)
 	}
 
 	// Count total
@@ -209,6 +254,7 @@ func (r BenchmarkRun) ConvertToModelsRun() models.RunSummary {
 		Status:     r.Status,
 		ModelID:    r.ModelID,
 		Note:       r.Note,
+		Meta:       ParseMetaJSON(r.Meta),
 	}
 }
 

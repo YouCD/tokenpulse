@@ -118,7 +118,7 @@
 // because the CSV builder needs the run list, which lives in the view.
 import { computed } from 'vue'
 import { List, Download } from '@element-plus/icons-vue'
-import { formatLength, formatStamp, scenarioShort } from '../format'
+import { formatLength, formatStamp, metaLine, scenarioShort } from '../format'
 import { buildOverallTable, buildLengthTable, type CmpEntry } from './compareData'
 
 const props = defineProps<{
@@ -154,8 +154,11 @@ const lengthTable = computed(() => buildLengthTable(props.entries, props.metric)
  *  chips (note first, timestamp only as fallback so it is never empty).
  *  The shared popper class keeps the user's line breaks. */
 function tooltipOf(e: CmpEntry): string {
-  const n = (e.run.note || '').trim()
-  return n || formatStamp(e.run.createdAt)
+  // 与 ComparePicker 的 chip tooltip 同一配方：note（或戳记兑底）+ 属性行。
+  const lines = [(e.run.note || '').trim() || formatStamp(e.run.createdAt)]
+  const m = metaLine(e.run.meta)
+  if (m) lines.push(m)
+  return lines.join('\n')
 }
 </script>
 

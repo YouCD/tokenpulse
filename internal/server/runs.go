@@ -3,8 +3,10 @@ package server
 import (
 	"fmt"
 	"net/http"
+	"regexp"
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/youcd/toolkit/log"
@@ -13,6 +15,31 @@ import (
 	"tokenpulse/internal/database"
 	"tokenpulse/internal/models"
 )
+
+// metaKeyRe 限定属性键的字符集：字母/数字开头，后续可含下划线、点、连字符、
+// 空格（含 CJK——属性键本来就是用户自由文本）。引号/反斜杠/冒号/$ 一律拒绝：
+// 键会被拼进 json_extract 的路径表达式 `$."key"`，虽然作为绑定参数传入不构成
+// SQL 注入，但会破坏 JSON 路径语法。
+var metaKeyRe = regexp.MustCompile(`^[\p{L}\p{N}][\p{L}\p{N}_\-. ]*$`)
+
+// parseMetaAttrs 解析可重复的 attr=key:value 查询参数（AND 语义）。
+func parseMetaAttrs(c *gin.Context) ([]database.MetaAttr, bool) {
+	var attrs []database.MetaAttr
+	for _, raw := range c.QueryArray("attr") {
+		k, v, ok := strings.Cut(raw, ":")
+		if !ok {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "attr must be in key:value form"})
+			return nil, false
+		}
+		k, v = strings.TrimSpace(k), strings.TrimSpace(v)
+		if !metaKeyRe.MatchString(k) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("invalid attribute key %q", k)})
+			return nil, false
+		}
+		attrs = append(attrs, database.MetaAttr{Key: k, Value: v})
+	}
+	return attrs, true
+}
 
 // handleDeleteRun deletes a run and all of its points/requests
 func (s *Server) handleDeleteRun(c *gin.Context) {
@@ -45,8 +72,14 @@ func (s *Server) handleListRuns(c *gin.Context) {
 	}
 	status := c.Query("status")
 
+	// 属性过滤：?attr=engine:vLLM&attr=gpu:A100（AND 语义）
+	attrs, ok := parseMetaAttrs(c)
+	if !ok {
+		return
+	}
+
 	// Query database
-	runs, total, err := database.ListRuns(limit, offset, status)
+	runs, total, err := database.ListRuns(limit, offset, status, attrs)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to list runs: %v", err)})
 		return
@@ -192,13 +225,16 @@ func (s *Server) handleGetRun(c *gin.Context) {
 	c.JSON(http.StatusOK, response)
 }
 
-// handleAnnotateRun persists user corrections (model id / note) for a
-// completed or running run.
+// handleAnnotateRun persists user corrections (model id / note / attributes)
+// for a completed or running run.
 func (s *Server) handleAnnotateRun(c *gin.Context) {
 	runID := c.Param("run_id")
 	var body struct {
 		ModelID string `json:"model_id"`
 		Note    string `json:"note"`
+		// Meta 是 map 语义：字段缺失 = 不动属性；出现（即使空 map）=
+		// 整体替换（前端每次发送完整属性表，删到空即清空）。
+		Meta map[string]string `json:"meta"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("Invalid body: %v", err)})
@@ -215,11 +251,76 @@ func (s *Server) handleAnnotateRun(c *gin.Context) {
 	}
 	run.ModelID = body.ModelID
 	run.Note = body.Note
+	if body.Meta != nil {
+		// 键去首尾空白（值保留原样：属性值里的空格可能是有意的）；
+		// 非法键直接拒绝，避免坏键进库后无法被 facets/过滤稳定处理。
+		meta := make(map[string]string, len(body.Meta))
+		for k, v := range body.Meta {
+			k = strings.TrimSpace(k)
+			if !metaKeyRe.MatchString(k) {
+				c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("invalid attribute key %q", k)})
+				return
+			}
+			meta[k] = v
+		}
+		run.Meta = database.MetaJSON(meta)
+	}
 	if err := database.SaveRun(run); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Failed to save: %v", err)})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
+}
+
+// metaFacetValue / metaFacetKey 是属性分面的线上形态：
+// {"keys":[{"key":"engine","values":[{"value":"vLLM","count":12},…]}]}
+type metaFacetValue struct {
+	Value string `json:"value"`
+	Count int    `json:"count"`
+}
+
+type metaFacetKey struct {
+	Key    string           `json:"key"`
+	Values []metaFacetValue `json:"values"`
+}
+
+// handleMetaFacets 返回全部 run 上出现过的属性键值及计数，供筛选下拉与
+// 编辑器候选使用。与列表接口同样排除重测 run；json_valid 守卫历史脏行。
+// 量级（几千 run × 少量属性）下全表扫 json_each 毫无压力，不建索引。
+func (s *Server) handleMetaFacets(c *gin.Context) {
+	var rows []struct {
+		Key   string `gorm:"column:k"`
+		Value string `gorm:"column:v"`
+		Count int    `gorm:"column:c"`
+	}
+	if err := database.DB.Raw(`
+		SELECT je.key AS k, je.value AS v, COUNT(*) AS c
+		FROM benchmark_runs, json_each(benchmark_runs.meta) AS je
+		WHERE COALESCE(recheck_of, '') = ''
+		  AND COALESCE(meta, '') != '' AND json_valid(meta)
+		GROUP BY je.key, je.value
+	`).Scan(&rows).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	byKey := map[string][]metaFacetValue{}
+	for _, r := range rows {
+		byKey[r.Key] = append(byKey[r.Key], metaFacetValue{Value: r.Value, Count: r.Count})
+	}
+	keys := make([]metaFacetKey, 0, len(byKey))
+	for k, vals := range byKey {
+		sort.Slice(vals, func(i, j int) bool {
+			if vals[i].Count != vals[j].Count {
+				return vals[i].Count > vals[j].Count
+			}
+			return vals[i].Value < vals[j].Value
+		})
+		keys = append(keys, metaFacetKey{Key: k, Values: vals})
+	}
+	sort.Slice(keys, func(i, j int) bool { return keys[i].Key < keys[j].Key })
+
+	c.JSON(http.StatusOK, gin.H{"keys": keys})
 }
 
 // handleStartRun starts a new benchmark run

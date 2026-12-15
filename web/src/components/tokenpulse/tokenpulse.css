@@ -1528,6 +1528,68 @@ bold label */
   line-height: 16px;
 }
 
+/* 属性 chips（engine:xxx 等）：与场景 chips 同 18px 节奏，跟在它们后面；
+   最多直出 2 个 + 折叠 +N，避免长属性表把第二行挤爆。 */
+/* 属性 chips 独立行：左对齐跟随内容行节奏，允许换行。 */
+.rc2-metas {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.rc2-metas .el-tag {
+  height: 18px;
+  padding: 0 6px;
+  font-size: 11px;
+  line-height: 18px;
+  /* 值再长也不把行撞破：chip 封顶行宽，超出的部分省略号
+     （完整键值在悬停 tooltip 里，见 RunsSidebar 模板）。
+     省略号必须落在块容器上：el-tag 原生 inline-flex，text-overflow
+     不吃 flex item；改 block 后作为 .rc2-metas 的 flex item 仍被
+     blockify，但自身不再是 flex 容器，内部文本是普通 inline
+     内容，ellipsis 才生效。
+     封顶 150px 而不是行宽：commit 哈希这类长值占满整行太霸占，
+     收窄后短 chip 能跟它同排，卡片更紧凑（完整值在 tooltip）。 */
+  display: block;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 属性筛选级联：占满整行，选中项折叠成 tags（collapseTags）。 */
+.meta-cascader {
+  width: 100%;
+}
+
+/* 级联选中 tag：EP 渲染它们时不带 type，落空 main.css 的 .el-tag--* 暗色
+   覆盖，退回 EP 自带的浅色 info 调色——暗色侧栏里一颗白药丸。按
+   .el-tag--primary 同一套 --tag-c 配方重涂，并收到 18px chip 节奏。 */
+.meta-cascader .el-tag {
+  --tag-c: var(--cyan);
+  color: var(--tag-c);
+  background: color-mix(in srgb, var(--tag-c) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--tag-c) 30%, transparent);
+  height: 20px;
+  padding: 0 6px;
+  font-size: 11px;
+  line-height: 18px;
+}
+
+/* 关闭叉：EP 默认色在暗 tint 上偏灰，改成继承 tag 色。 */
+.meta-cascader .el-tag .el-tag__close {
+  color: inherit;
+  opacity: 0.75;
+}
+
+.meta-cascader .el-tag .el-tag__close:hover {
+  color: var(--tag-c);
+  background: color-mix(in srgb, var(--tag-c) 25%, transparent);
+  opacity: 1;
+}
+
 /* Right-hand slot of the metrics row: scenario chips pinned to the right
    edge and centred against the stats line. */
 .rc-scens-col {
@@ -2008,6 +2070,12 @@ bold label */
   margin-bottom: 12px;
   padding-bottom: 12px;
   border-bottom: 1px dashed var(--line);
+}
+
+/* 对比页属性筛选入口：预设行右侧固定宽，不随预设按钮增减跳动。 */
+.cmp-metafilter {
+  width: 300px;
+  flex: none;
 }
 
 .preset {

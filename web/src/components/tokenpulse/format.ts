@@ -146,6 +146,15 @@ export function formatLength(n: number): string {
   return n >= 1024 ? n / 1024 + 'k' : '' + n
 }
 
+/** One-line rendering of a run's free-form kv attributes for tooltips and
+ *  any place the chip face has no room for them: `engine:shale · gpu:A100`.
+ *  Empty string when the run carries no meta, so callers can skip the line. */
+export function metaLine(meta: Record<string, string> | undefined): string {
+  return Object.entries(meta || {})
+    .map(([k, v]) => `${k}:${v}`)
+    .join(' · ')
+}
+
 /** Full timestamp "YYYY/MM/DD HH:mm:ss" for tooltips and detail headers.
  *  Same shape as formatStampShort plus the year — kept separate because the
  *  run list shows the short form beside the title. */

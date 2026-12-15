@@ -2,6 +2,7 @@ package bench
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +12,8 @@ import (
 	"tokenpulse/internal/models"
 
 	"github.com/go-resty/resty/v2"
+	"github.com/youcd/toolkit/log"
+	"go.uber.org/zap/zapcore"
 )
 
 // Sentinel errors for request failures
@@ -142,12 +145,24 @@ func (bc *BenchmarkClient) One(ctx context.Context, params RequestParams) (*Requ
 	// TRANSIENT_RETRY_MAX=2 / TRANSIENT_RETRY_BASE_S=1.0 linear backoff): a
 	// connection reset or EOF must not poison a whole measurement point.
 	// A cancelled context is never retried.
+	payload := buildPayload(params)
+	// Debug-level dump of the exact wire body: when a gateway answers with an
+	// empty stream or a nonsensical 4xx, the first question is always "what did
+	// we actually send". Gated on the log level so info-level runs never pay
+	// for marshaling a 128K-token payload on every request.
+	if log.GetLogger().Desugar().Core().Enabled(zapcore.DebugLevel) {
+		if raw, merr := json.Marshal(payload); merr == nil {
+			log.GetLogger().Debugf("outgoing POST /chat/completions %s/req%d — %d bytes: %s",
+				pointLabel(params.Model, params.Scenario, params.Ctx, params.Conc, params.Rep), params.ReqI, len(raw), raw)
+		}
+	}
+
 	var resp *resty.Response
 	var err error
 	for attempt := 0; ; attempt++ {
 		resp, err = bc.client.R().
 			SetContext(ctx).
-			SetBody(buildPayload(params)).
+			SetBody(payload).
 			SetDoNotParseResponse(true). // We need raw streaming access
 			Post("/chat/completions")
 		if err == nil || ctx.Err() != nil || attempt >= transientRetryMax ||

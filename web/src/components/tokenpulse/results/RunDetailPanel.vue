@@ -107,6 +107,57 @@
           @change="updateRunNote"
         />
       </div>
+      <!-- 属性编辑器：run 级自由键值属性（engine / gpu / 量化…）。键开放——
+           加维度就是加键，不改 schema。候选键/值来自服务端分面（allow-create
+           允许新键值）；写入经 store 的 runs watcher → PUT annotate（整体替换）。 -->
+      <div class="meta-full">
+        <div class="meta-l">属性 Attributes（筛选 / 对比维度）</div>
+        <div class="attr-list">
+          <span v-for="[k, v] in attrEntries" :key="k" class="attr-chip">
+            <b>{{ k }}</b><span class="attr-sep">:</span>{{ v }}
+            <el-icon class="attr-del" title="删除属性" @click="removeAttr(k)">
+              <Close />
+            </el-icon>
+          </span>
+          <span v-if="!attrEntries.length" class="attr-empty">暂无属性 — 在下方添加</span>
+        </div>
+        <div class="attr-add">
+          <el-select
+            v-model="newAttrKey"
+            class="attr-key-inp"
+            size="small"
+            filterable
+            allow-create
+            default-first-option
+            placeholder="键（如 engine）"
+          >
+            <el-option
+              v-for="k in store.metaFacets.keys"
+              :key="k.key"
+              :label="k.key"
+              :value="k.key"
+            />
+          </el-select>
+          <el-select
+            v-model="newAttrValue"
+            class="attr-val-inp"
+            size="small"
+            filterable
+            allow-create
+            default-first-option
+            placeholder="值（如 vLLM）"
+          >
+            <el-option v-for="v in valueOptionsFor(newAttrKey)" :key="v" :label="v" :value="v" />
+          </el-select>
+          <el-button
+            size="small"
+            :disabled="!newAttrKey.trim() || !newAttrValue.trim()"
+            @click="addAttr"
+          >
+            添加
+          </el-button>
+        </div>
+      </div>
     </div>
   </el-card>
 </template>
@@ -116,12 +167,14 @@
 // straight onto the run object (the store's runs watcher persists them via
 // PUT /api/runs/:id/annotate).
 import { ref, computed, watch, nextTick } from 'vue'
-import { Switch, Delete, RefreshRight } from '@element-plus/icons-vue'
+import { Switch, Delete, RefreshRight, Close } from '@element-plus/icons-vue'
 import { formatClock, formatDuration, formatStamp, scenarioShort } from '../format'
 import { runAvg } from '../avg'
 import RunAvgTiles from '../common/RunAvgTiles.vue'
-import type { Run } from '../store'
+import { useTokenPulseStore, type Run } from '../store'
 import { type BenchRow as Row, ctxMarked } from '../api'
+
+const store = useTokenPulseStore()
 
 const props = defineProps<{
   run: Run
@@ -212,6 +265,38 @@ function updateRunNote() {
   flashSaved()
 }
 
+// ===== 属性（meta）编辑 =====
+// 整体替换语义：每次变更都赋一个新对象（触发 store 的 deep watch → PUT
+// annotate），删到空即清空。键/值候选来自服务端分面，allow-create 兜新词。
+const newAttrKey = ref('')
+const newAttrValue = ref('')
+
+const attrEntries = computed(() => Object.entries(props.run?.meta || {}))
+
+function valueOptionsFor(key: string): string[] {
+  const k = store.metaFacets.keys.find((x) => x.key === key)
+  return k ? k.values.map((v) => v.value) : []
+}
+
+function addAttr() {
+  if (!props.run) return
+  const key = newAttrKey.value.trim()
+  const value = newAttrValue.value.trim()
+  if (!key || !value) return
+  props.run.meta = { ...props.run.meta, [key]: value }
+  newAttrKey.value = ''
+  newAttrValue.value = ''
+  flashSaved()
+}
+
+function removeAttr(key: string) {
+  if (!props.run) return
+  const next = { ...props.run.meta }
+  delete next[key]
+  props.run.meta = next
+  flashSaved()
+}
+
 function flashSaved() {
   showSaveFlash.value = true
   nextTick(() => {
@@ -288,5 +373,71 @@ function flashSaved() {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* ===== 属性编辑器 =====
+   已有属性是 chips（键加粗、值正常、悬停出删除叉）；添加行是 键/值/按钮
+   三段：键固定宽（候选都是短词），值吃剩余宽度（值可能很长）。 */
+.attr-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.attr-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--line2);
+  border-radius: 4px;
+  background: var(--panel2, rgba(255, 255, 255, 0.03));
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.attr-chip b {
+  font-family: var(--mono);
+  font-weight: 600;
+  color: var(--green);
+}
+
+.attr-sep {
+  margin: 0 2px;
+  color: var(--ink3);
+}
+
+.attr-del {
+  margin-left: 4px;
+  font-size: 12px;
+  color: var(--ink3);
+  cursor: pointer;
+}
+
+.attr-del:hover {
+  color: var(--red, #f56c6c);
+}
+
+.attr-empty {
+  font-size: 12px;
+  color: var(--ink3);
+}
+
+.attr-add {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.attr-key-inp {
+  width: 150px;
+  flex: none;
+}
+
+.attr-val-inp {
+  flex: 1;
+  min-width: 0;
 }
 </style>

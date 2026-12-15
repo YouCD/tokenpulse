@@ -225,6 +225,7 @@ func (s *Server) setupRoutes() {
 	{
 		api.GET("/health", s.handleHealth)
 		api.GET("/runs", s.handleListRuns)
+		api.GET("/meta/facets", s.handleMetaFacets)
 		api.GET("/runs/:run_id", s.handleGetRun)
 		api.POST("/runs", s.handleStartRun)
 		api.POST("/runs/:run_id/stop", s.handleStopRun)

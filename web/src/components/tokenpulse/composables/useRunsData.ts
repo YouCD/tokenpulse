@@ -54,7 +54,14 @@ export function useRunsData(deps: LiveRunDeps) {
   // ===== Runs =====
   async function loadRunsFromBackend() {
     try {
-      const response = await fetch('/api/runs')
+      // 属性过滤在服务端做（?attr=key:value，AND）：前端只拿得到 ≤50 条，
+      // 客户端过滤会把分面计数和筛选结果截断在分页窗口里。
+      const params = new URLSearchParams()
+      for (const f of store.ui.metaFilters || []) {
+        params.append('attr', `${f.key}:${f.value}`)
+      }
+      const qs = params.toString()
+      const response = await fetch('/api/runs' + (qs ? `?${qs}` : ''))
       if (!response.ok) throw new Error(`Failed to fetch runs: ${response.status}`)
       const data = await response.json()
       const RUN_COLORS = [
@@ -83,6 +90,7 @@ export function useRunsData(deps: LiveRunDeps) {
           // Kept so isAnnotated can tell a user correction from this fallback.
           backendModelId: run.model_id || run.model,
           note: run.note || '',
+          meta: run.meta || {},
           createdAt: run.started_at * 1000,
           status:
             run.status === 'completed'
@@ -168,23 +176,41 @@ export function useRunsData(deps: LiveRunDeps) {
     }
   }
 
-  // ===== Annotation sync: persist modelId / note edits to the DB =====
+  // ===== Annotation sync: persist modelId / note / meta edits to the DB =====
   let annotSnapshot: Record<string, string> = {}
+  let metaSnap: Record<string, string> = {}
+  function metaSig(meta: Record<string, string> | undefined) {
+    if (!meta || !Object.keys(meta).length) return ''
+    // 键排序后再拼：属性在对象里的插入顺序不是语义，重排不应触发持久化。
+    return Object.keys(meta)
+      .sort()
+      .map((k) => `${k}=${meta[k]}`)
+      .join('&')
+  }
   function sigOf(r: Run) {
     // r.name is deliberately absent: it is derived from backend data, so
     // including it would report a change that the user never made.
-    return `${r.modelId}|${r.note}`
+    return `${r.modelId}|${r.note}|${metaSig(r.meta)}`
   }
   function snapshotAnnotations() {
     annotSnapshot = {}
-    for (const r of store.runs) annotSnapshot[r.id] = sigOf(r)
+    metaSnap = {}
+    for (const r of store.runs) {
+      annotSnapshot[r.id] = sigOf(r)
+      metaSnap[r.id] = metaSig(r.meta)
+    }
   }
-  function putAnnotation(r: Run) {
-    fetch(`/api/runs/${r.id}/annotate`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model_id: r.modelId, note: r.note }),
-    }).catch((e) => console.error('annotate persist failed:', e))
+  async function putAnnotation(r: Run): Promise<void> {
+    try {
+      await fetch(`/api/runs/${r.id}/annotate`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        // meta 总是整体替换：前端持有完整属性表，删到空即清空。
+        body: JSON.stringify({ model_id: r.modelId, note: r.note, meta: r.meta || {} }),
+      })
+    } catch (e) {
+      console.error('annotate persist failed:', e)
+    }
   }
   function syncLegacyAnnotations(list: Run[]) {
     // localStorage overrides made before DB persistence existed: push once.
@@ -207,15 +233,31 @@ export function useRunsData(deps: LiveRunDeps) {
   watch(
     () => store.runs,
     (runs) => {
+      const metaPuts: Promise<void>[] = []
       for (const r of runs) {
         const sig = sigOf(r)
+        const metaChanged = metaSnap[r.id] !== undefined && metaSnap[r.id] !== metaSig(r.meta)
         if (annotSnapshot[r.id] !== undefined && annotSnapshot[r.id] !== sig) {
-          putAnnotation(r)
+          const p = putAnnotation(r)
+          if (metaChanged) metaPuts.push(p)
         }
         annotSnapshot[r.id] = sig
+        if (metaChanged) metaSnap[r.id] = metaSig(r.meta)
       }
+      // 属性变了才重拉分面（候选键值/计数）；modelId/note 编辑不触发。
+      // 等 annotate PUT 落库后再拉：fetch 若先于 PUT 提交，下拉会带着
+      // 刚删掉的旧候选值回来。
+      if (metaPuts.length) void Promise.all(metaPuts).then(() => loadMetaFacets())
     },
     { deep: true },
+  )
+
+  // 属性筛选变化 → 服务端重拉（筛选是服务端的，不在客户端过滤）。
+  watch(
+    () => JSON.stringify(store.ui.metaFilters || []),
+    () => {
+      void loadRunsFromBackend()
+    },
   )
 
   // After a page refresh the run keeps executing on the backend. If one is
@@ -489,16 +531,29 @@ export function useRunsData(deps: LiveRunDeps) {
     else ElMessage.success(`已删除 ${okIds.length} 组数据`)
   }
 
+  // ===== Meta facets: server-aggregated attribute key/value candidates =====
+  async function loadMetaFacets() {
+    try {
+      const response = await fetch('/api/meta/facets')
+      if (!response.ok) return
+      store.setMetaFacets(await response.json())
+    } catch (e) {
+      console.error('Failed to load meta facets:', e)
+    }
+  }
+
   /** Boot: fetch both lists from the backend. */
   function loadState() {
     loadProvidersFromBackend()
     loadRunsFromBackend()
+    loadMetaFacets()
   }
 
   return {
     loadState,
     loadProvidersFromBackend,
     loadRunsFromBackend,
+    loadMetaFacets,
     hydrateRun,
     maybeReattachRunning,
     exportRun,
