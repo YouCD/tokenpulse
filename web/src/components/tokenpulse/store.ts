@@ -167,7 +167,7 @@ export const useTokenPulseStore = defineStore('tokenpulse', () => {
     metric: 'pfillTps',
     lengthTab: 'avg',
     search: '',
-    sort: 'custom',
+    sort: 'newest',
     groupBy: 'none',
     bulk: [],
     presets: [],

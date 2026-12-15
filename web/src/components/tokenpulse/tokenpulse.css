@@ -1490,12 +1490,22 @@ bold label */
 .rc-metrics-col {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 14px;
   white-space: nowrap;
+}
+
+/* Divider between the two metric blocks so decode/prefill read apart at a
+   glance even before the captions register. */
+.rc-metrics-col .rc2-stat + .rc2-stat {
+  border-left: 1px solid var(--line);
+  padding-left: 14px;
 }
 
 .rc2-stat {
   white-space: nowrap;
+  cursor: help;
+  font-family: var(--mono);
+  font-size: 11px;
 }
 
 /* Scenario chips on the run card's chip column: same compact rhythm as the
@@ -1611,11 +1621,6 @@ bold label */
   font-weight: 400;
   color: var(--faint);
   white-space: nowrap;
-}
-
-.rc2-stat {
-  font-family: var(--mono);
-  font-size: 11px;
 }
 
 .rc2-stat b {

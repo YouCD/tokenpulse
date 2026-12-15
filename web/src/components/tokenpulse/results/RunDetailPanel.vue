@@ -121,7 +121,7 @@ import { formatClock, formatDuration, formatStamp, scenarioShort } from '../form
 import { runAvg } from '../avg'
 import RunAvgTiles from '../common/RunAvgTiles.vue'
 import type { Run } from '../store'
-import { type BenchRow as Row, ctxMarked, statusAnomalies } from '../api'
+import { type BenchRow as Row, ctxMarked } from '../api'
 
 const props = defineProps<{
   run: Run
@@ -147,17 +147,14 @@ const failedCount = computed(
   () => ((props.run?.rows || []) as { ok: boolean }[]).filter((r) => !r.ok).length,
 )
 
-// The calibration re-measure button is for runs that actually have something
-// to converge: failed tiers, non-context anomalies (decode/output guards), or
-// context-tier deviations/shorts/overflows. A fully clean run has nothing to
-// correct, so the button stays hidden instead of inviting pointless re-runs.
+// The calibration re-measure button mirrors what the table offers: it shows
+// only when some tier actually has a re-measure affordance — a failed tier or
+// a context-tier deviation/short/overflow (the same condition that lights up
+// the row-level ↻). Status-only badges (截断/停) are informational and a
+// calibration re-run cannot fix them, so they no longer light the button up.
 const needsRecheck = computed(() => {
   const rows = (props.run?.rows || []) as Row[]
-  return (
-    failedCount.value > 0 ||
-    rows.some((r) => statusAnomalies(r).length > 0) ||
-    rows.some((r) => ctxMarked(r))
-  )
+  return failedCount.value > 0 || rows.some((r) => ctxMarked(r))
 })
 
 const runModelId = ref('')

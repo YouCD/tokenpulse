@@ -43,7 +43,6 @@
           class="tb-sort"
           placeholder="排序方式"
         >
-          <el-option label="自定义排序" value="custom" />
           <el-option label="最新优先" value="newest" />
           <el-option label="Decode 最高" value="dec" />
           <el-option label="TTFT 最低" value="ttft" />
@@ -192,14 +191,28 @@
                  this row never splits. -->
             <el-row class="rc2-stats" justify="space-between" align="middle">
               <el-col :span="16" class="rc-metrics-col">
-                <span class="rc2-stat" style="color: var(--green)">
-                  <b>{{ getRunAvg(run)?.decTps ? formatTps(getRunAvg(run)!.decTps) : '—' }}</b>
-                  t/s
-                </span>
-                <span class="rc2-stat" style="color: var(--amber)">
-                  TTFT
-                  <b>{{ getRunAvg(run)?.ttft ? formatDuration(getRunAvg(run)!.ttft) : '—' }}</b>
-                </span>
+                <el-tooltip
+                  content="Decode 平均速度：该组所有成功测点 decode 阶段平均吞吐（tokens/s）"
+                  placement="top"
+                >
+                  <span class="rc2-stat">
+                    <span style="color: var(--green)">
+                      <b>{{ getRunAvg(run)?.decTps ? formatTps(getRunAvg(run)!.decTps) : '—' }}</b>
+                      t/s
+                    </span>
+                  </span>
+                </el-tooltip>
+                <el-tooltip
+                  content="PREFILL 平均速度：该组所有成功测点 prefill 阶段平均吞吐（tokens/s）"
+                  placement="top"
+                >
+                  <span class="rc2-stat">
+                    <span style="color: var(--magenta)">
+                      <b>{{ getRunAvg(run)?.pfillTps ? formatTps(getRunAvg(run)!.pfillTps) : '—' }}</b>
+                      t/s
+                    </span>
+                  </span>
+                </el-tooltip>
               </el-col>
               <el-col :span="8" class="rc-del-col">
                 <!-- Export keeps its hint (the CSV action is less obvious
@@ -297,7 +310,7 @@ import {
   Close,
   Edit,
 } from '@element-plus/icons-vue'
-import { formatDuration, formatStampShort, formatTps, scenarioShort } from '../format'
+import { formatStampShort, formatTps, scenarioShort } from '../format'
 import { runAvg, type RunAvg } from '../avg'
 import { useTokenPulseStore, type Run } from '../store'
 
