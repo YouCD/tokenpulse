@@ -108,7 +108,13 @@ func loadCorpusFS(fsys fs.FS, root, scenario string, maxBytes int) []string {
 		if s == "" {
 			continue
 		}
-		entries = append(entries, corpusEntry{dir: path.Dir(p), name: filepath.Base(p), text: s})
+		// Bound giant numeric lookup tables at load time (see
+		// corpus_sanitize.go): the echo rewrite region is the window tail,
+		// and a tier landing on a kgrid-style data table produced the
+		// code/131072 empty-EOS failure. Sanitizing here keeps the vendored
+		// corpus files pristine and shifts the corpus fingerprint so density
+		// ledger anchors recalibrate from probes.
+		entries = append(entries, corpusEntry{dir: path.Dir(p), name: filepath.Base(p), text: sanitizeNumericArrays(s)})
 	}
 
 	docs := prepareDocs(scenario, entries)
@@ -250,8 +256,18 @@ func corpusFiller(docs []string, needChars int) (string, []int) {
 // _align_echo_region): last document boundary leaving a region within
 // [0.8×, 1.6×] the target; else the first paragraph break just after the
 // raw tail start; else the raw tail start.
+//
+// Every offset here is a RUNE (char) index: `boundaries` are rune offsets
+// (corpusFiller counts runes) and the caller slices []rune(filler) with the
+// result. The paragraph-break search must therefore stay in rune space —
+// byte-slicing the filler with `target` and adding a strings.Index byte
+// offset back would shift the boundary by the extra bytes contributed by
+// non-ASCII runes, landing the prefill start mid-identifier. That is exactly
+// how the 128K-code tier produced a truncated "enum" continuation and a
+// 1-token empty EOS on llama.cpp.
 func alignEchoRegion(filler string, region int, boundaries []int) int {
-	n := utf8.RuneCountInString(filler)
+	fr := []rune(filler)
+	n := len(fr)
 	if region > n {
 		region = n
 	}
@@ -269,9 +285,12 @@ func alignEchoRegion(filler string, region int, boundaries []int) int {
 	if best >= 0 {
 		return best
 	}
-	window := filler[target:minInt(target+int(0.4*float64(region)), n)]
-	if idx := strings.Index(window, "\n\n"); idx >= 0 {
-		return target + idx + 2
+	// Paragraph break ("\n\n") search, wholly in rune space.
+	wEnd := minInt(target+int(0.4*float64(region)), n)
+	for i := target; i+1 < wEnd; i++ {
+		if fr[i] == '\n' && fr[i+1] == '\n' {
+			return i + 2
+		}
 	}
 	return target
 }
