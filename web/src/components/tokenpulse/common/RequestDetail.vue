@@ -70,7 +70,8 @@
 
     <!-- Anomaly findings: advisory warnings from the backend detector
          (anomaly.go). Shown even for ok rows — an early stop or a stall is
-         still a completed measurement. -->
+         still a completed measurement. 请求 #N links to that request's wire
+         body download when the run persisted forensic artifacts. -->
     <div v-if="request.anomalies?.length" class="drawer-section">
       <div class="drawer-title" style="color: var(--amber)">
         <el-icon><Warning /></el-icon>
@@ -86,10 +87,94 @@
         >
           <div class="ai-head">
             <b>{{ a.label }}</b>
-            <span class="ai-req" v-if="reqOf(a) != null">请求 #{{ reqOf(a) }}</span>
+            <span class="ai-req" v-if="reqOf(a) != null">
+              <a
+                v-if="payloadUrl(reqOf(a)!)"
+                :href="payloadUrl(reqOf(a)!)!"
+                :download="payloadFileName(reqOf(a)!)"
+                class="ar-link"
+                >请求 #{{ reqOf(a) }}</a
+              >
+              <template v-else>请求 #{{ reqOf(a) }}</template>
+            </span>
           </div>
           <div class="ai-msg">{{ a.message }}</div>
         </div>
+      </div>
+    </div>
+
+    <!-- Forensic artifacts (bench/payload_store.go): the exact wire body and
+         the assembled response record of each request, downloadable when the
+         run persisted them. Requests/runs without references (older runs,
+         persistence disabled, or a failed blob write) simply don't appear;
+         an all-empty section never renders. -->
+    <div v-if="artifactReqs.length || !runId" class="drawer-section">
+      <div class="drawer-title">
+        <el-icon><Download /></el-icon>
+        取证工件
+      </div>
+
+      <div v-if="!runId" class="ar-hint">当前视图未携带 run id，无法定位工件</div>
+      <div v-else-if="!artifactReqs.length" class="ar-hint">
+        本档位未持久化报文/响应工件（旧 run 或持久化未启用）
+      </div>
+      <div v-else class="artifact-list">
+        <div v-for="r in artifactReqs" :key="r.req_i" class="artifact-row">
+          <span class="ar-label mono">请求 #{{ r.req_i }}</span>
+          <span class="ar-links">
+            <a
+              v-if="payloadUrl(r.req_i)"
+              :href="payloadUrl(r.req_i)!"
+              :download="payloadFileName(r.req_i)"
+              class="ar-link"
+              >请求报文 ↓</a
+            >
+            <a
+              v-if="responseUrl(r.req_i)"
+              :href="responseUrl(r.req_i)!"
+              :download="responseFileName(r.req_i)"
+              class="ar-link"
+              >响应记录 ↓</a
+            >
+          </span>
+        </div>
+      </div>
+    </div>
+
+    <!-- 重测历史：被重测覆盖的旧版本测量及其工件（revision=N 取旧引用）。
+         旧于工件存档机制的合并没有引用，只展示版本头与磁盘查找提示。 -->
+    <div v-if="revisions.length" class="drawer-section">
+      <div class="drawer-title">
+        <el-icon><RefreshRight /></el-icon>
+        重测历史
+      </div>
+
+      <div v-for="rev in revisions" :key="rev.revision" class="rev-block">
+        <div class="rev-head mono">版本 {{ rev.revision }} · 被重测 {{ rev.note }} 覆盖</div>
+        <div v-if="revPrevReqs(rev).length" class="artifact-list">
+          <div v-for="pr in revPrevReqs(rev)" :key="pr.req_i" class="artifact-row">
+            <span class="ar-label mono">请求 #{{ pr.req_i }}</span>
+            <span class="ar-links">
+              <a
+                v-if="pr.payload_sha256"
+                :href="artifactQuery(pr.req_i, 'payload', rev.revision)"
+                :download="payloadFileName(pr.req_i, rev.revision)"
+                class="ar-link"
+                title="下载该版本的原始请求 wire JSON"
+                >请求报文 ↓</a
+              >
+              <a
+                v-if="pr.response_path"
+                :href="artifactQuery(pr.req_i, 'response', rev.revision)"
+                :download="responseFileName(pr.req_i, rev.revision)"
+                class="ar-link"
+                title="下载该版本的完整响应记录"
+                >响应记录 ↓</a
+              >
+            </span>
+          </div>
+        </div>
+        <div v-else class="ar-hint">（该版本早于工件存档，文件仍可按 responses/&lt;run_id&gt;/ 约定在磁盘查找）</div>
       </div>
     </div>
 
@@ -100,7 +185,7 @@
       </div>
 
       <div class="preview-block">
-        {{ request.preview }}
+        {{ previewText }}
       </div>
     </div>
 
@@ -152,12 +237,16 @@
 </template>
 
 <script setup lang="ts">
-import { Clock, TrendCharts, Document, Warning, InfoFilled } from '@element-plus/icons-vue'
+import { computed, ref, watch } from 'vue'
+import { Clock, TrendCharts, Document, Warning, InfoFilled, Download, RefreshRight } from '@element-plus/icons-vue'
 import { formatDuration } from '../format'
-import type { BenchRow as Row } from '../api'
+import type { BenchRow as Row, ApiRequestResult } from '../api'
 
-defineProps<{
+const props = defineProps<{
   request: Row
+  /** run_id owning the row: the artifact endpoints key on it. Empty when the
+   *  opening view didn't carry one (then no links can be built). */
+  runId: string
 }>()
 
 // The detector stamps the originating request index into Details.req
@@ -166,6 +255,136 @@ function reqOf(a: Row['anomalies'][number]): number | null {
   const v = a.details?.req
   return typeof v === 'number' ? v : null
 }
+
+// Requests whose forensic artifacts were persisted (payload and/or response).
+const artifactReqs = computed<ApiRequestResult[]>(() =>
+  (props.request.reqs || []).filter((r) => r.payload_sha256 || r.response_path),
+)
+
+function artifactQuery(reqI: number, kind: 'payload' | 'response', revision = 0): string {
+  const q = new URLSearchParams({
+    scenario: props.request.scenario,
+    ctx: String(props.request.len),
+    conc: String(props.request.conc),
+    rep: String(props.request.rep),
+    req_i: String(reqI),
+  })
+  if (revision > 0) q.set('revision', String(revision))
+  return `/api/runs/${encodeURIComponent(props.runId)}/request-${kind}?${q.toString()}`
+}
+
+function reqById(reqI: number): ApiRequestResult | undefined {
+  return (props.request.reqs || []).find((r) => r.req_i === reqI)
+}
+
+/** Download href for a request's wire body, or null when not persisted /
+ *  no run id. Used by both the artifact section and the anomaly jump. */
+function payloadUrl(reqI: number): string | null {
+  if (!props.runId || !reqById(reqI)?.payload_sha256) return null
+  return artifactQuery(reqI, 'payload')
+}
+
+function responseUrl(reqI: number): string | null {
+  if (!props.runId || !reqById(reqI)?.response_path) return null
+  return artifactQuery(reqI, 'response')
+}
+
+function payloadFileName(reqI: number, revision = 0): string {
+  const r = props.request
+  const rev = revision > 0 ? `_rev${revision}` : ''
+  return `payload_${r.scenario}_${r.len}_c${r.conc}_rep${r.rep}_req${reqI}${rev}.json`
+}
+
+function responseFileName(reqI: number, revision = 0): string {
+  const r = props.request
+  const rev = revision > 0 ? `_rev${revision}` : ''
+  return `response_${r.scenario}_${r.len}_c${r.conc}_rep${r.rep}_req${reqI}${rev}.json`
+}
+
+/** One archived reference of a superseded measurement (重测历史). */
+interface RevisionPrevReq {
+  req_i: number
+  payload_sha256?: string
+  response_path?: string
+}
+
+/** One point-revisions entry: values archived before re-measure N merged over. */
+interface RevisionEntry {
+  revision: number
+  note: string
+  at?: string
+  prev?: { prev_reqs?: RevisionPrevReq[]; [key: string]: unknown }
+}
+
+const revisions = ref<RevisionEntry[]>([])
+
+function revPrevReqs(rev: RevisionEntry): RevisionPrevReq[] {
+  return rev.prev?.prev_reqs || []
+}
+
+// Re-measure history: a merged recheck replaces the point's request rows, so
+// the live rows only reference the latest measurement; superseded
+// measurements' artifact references are archived in point_revisions and
+// served via revision=N. Fetch on open — points without revisions come back
+// empty and the section stays hidden.
+watch(
+  () => [props.request, props.runId] as const,
+  async ([req, runId]) => {
+    revisions.value = []
+    if (!req || !runId) return
+    try {
+      const q = new URLSearchParams({
+        scenario: req.scenario,
+        ctx: String(req.len),
+        conc: String(req.conc),
+        rep: String(req.rep),
+      })
+      const resp = await fetch(`/api/runs/${encodeURIComponent(runId)}/point-revisions?${q}`)
+      if (!resp.ok) return
+      const data = await resp.json() as { revisions?: RevisionEntry[] }
+      if (props.request !== req || props.runId !== runId) return // stale fetch
+      revisions.value = data.revisions || []
+    } catch {
+      /* best-effort: history is supplementary to the live measurement */
+    }
+  },
+  { immediate: true },
+)
+
+// Preview fallback for runs measured before the preview column existed but
+// whose response artifact is on disk: assemble the same quick-look text from
+// the artifact's full content. Best-effort — a failed fetch or a missing
+// artifact leaves the hint in place rather than erroring. Runs with the
+// persisted preview (or the live SSE preview) never reach the fetch.
+const artifactPreview = ref('')
+watch(
+  () => [props.request, props.runId] as const,
+  async ([req, runId]) => {
+    artifactPreview.value = ''
+    if (!req || req.preview || !runId) return
+    const r0 = (req.reqs || [])[0]
+    if (!r0?.response_path) return
+    try {
+      const resp = await fetch(artifactQuery(r0.req_i, 'response'))
+      if (!resp.ok) return
+      const rec: { content?: string; reasoning_content?: string } = await resp.json()
+      // The drawer may have moved to another row while fetching: drop stale
+      // results instead of painting them over the new selection.
+      if (props.request !== req || props.runId !== runId) return
+      const text = rec.content || rec.reasoning_content || ''
+      if (!text) return
+      artifactPreview.value = text.length > 240 ? text.slice(0, 240) + '…' : text
+    } catch {
+      /* best-effort */
+    }
+  },
+  { immediate: true },
+)
+
+const previewText = computed(() => {
+  const p = props.request.preview || artifactPreview.value
+  return p || '（无预览：该 run 未保存生成内容）'
+})
 
 function formatLength(n: number): string {
   return n >= 1024 ? n / 1024 + 'k' : '' + n
@@ -307,6 +526,65 @@ function formatTps(v: number): string {
 .ai-msg {
   font-size: 11.5px;
   color: var(--dim);
+}
+
+/* Forensic artifact rows: one line per request carrying its downloads. */
+.artifact-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.artifact-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 7px 11px;
+  background: var(--inp-bg);
+}
+
+.ar-label {
+  font-size: 10.5px;
+  color: var(--faint);
+}
+
+.ar-links {
+  display: inline-flex;
+  gap: 12px;
+}
+
+.ar-link {
+  font-size: 11.5px;
+  color: var(--cyan);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.ar-link:hover {
+  text-decoration: underline;
+}
+
+.ar-hint {
+  font-size: 11.5px;
+  color: var(--faint);
+  line-height: 1.6;
+}
+
+.rev-block {
+  margin-bottom: 12px;
+}
+
+.rev-block:last-child {
+  margin-bottom: 0;
+}
+
+.rev-head {
+  font-size: 11px;
+  color: var(--faint);
+  margin-bottom: 6px;
 }
 
 .metric-explanation {

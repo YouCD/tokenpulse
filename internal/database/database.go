@@ -70,8 +70,9 @@ func autoMigrate(db *gorm.DB) error {
 		&BenchmarkRequest{},
 		&DensityObsRow{},
 		&PointRevision{},
-		&Provider{}, // 新增：供应商表
-		&RunGroup{}, // 用户自定义运行分组
+		&Provider{},         // 新增：供应商表
+		&RunGroup{},         // 用户自定义运行分组
+		&BenchmarkPayload{}, // 取证报文索引（内容寻址 blob）
 	); err != nil {
 		return fmt.Errorf("auto migrate failed: %w", err)
 	}

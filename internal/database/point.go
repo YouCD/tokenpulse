@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"tokenpulse/internal/models"
+
+	"gorm.io/gorm/clause"
 )
 
 // BenchmarkPoint represents a single benchmark point (model × scenario × ctx × conc)
@@ -109,6 +111,22 @@ type BenchmarkRequest struct {
 	// Error info
 	Err string `gorm:"size:500"`
 
+	// Preview is the quick-look head of the generated output (bench
+	// trimPreview, ≤ maxPreviewBytes + ellipsis). It exists in the live SSE
+	// events but was never persisted, so a reloaded page showed an empty
+	// 生成内容预览 block; the column makes it survive like every other
+	// per-request metric. The FULL response text lives in the forensic
+	// artifact (ResponsePath) — this is the glanceable head only.
+	Preview string `gorm:"size:2000"`
+
+	// Forensic artifact references (bench/payload_store.go): PayloadSHA256 is
+	// the sha256 of the exact wire body sent (blob at
+	// <data dir>/payloads/<sha[:2]>/<sha>.json.zst); ResponsePath is the
+	// artifact-root-relative path of the assembled response record. Both empty
+	// when persistence was disabled or the write failed.
+	PayloadSHA256 string `gorm:"column:payload_sha256;size:64;index"`
+	ResponsePath  string `gorm:"column:response_path;size:300"`
+
 	CreatedAt time.Time `gorm:"autoCreateTime"`
 
 	// Relationships
@@ -118,6 +136,22 @@ type BenchmarkRequest struct {
 // TableName specifies the table name for BenchmarkRequest
 func (BenchmarkRequest) TableName() string {
 	return "benchmark_requests"
+}
+
+// BenchmarkPayload indexes one content-addressed forensic payload blob: the
+// wire body every request sent, stored once per distinct sha256 (repeats,
+// rechecks and replays of the same request dedupe to a single blob). The row
+// is the index; the blob lives at bench.PayloadBlobPath(dataDir, sha256).
+type BenchmarkPayload struct {
+	SHA256    string    `gorm:"primaryKey;size:64"`
+	Path      string    `gorm:"size:300"`
+	Bytes     int64     `gorm:"default:0"` // compressed blob size on disk
+	CreatedAt time.Time `gorm:"autoCreateTime"`
+}
+
+// TableName specifies the table name for BenchmarkPayload
+func (BenchmarkPayload) TableName() string {
+	return "benchmark_payloads"
 }
 
 // PointRevision archives a point's values before a re-measure merges new
@@ -236,6 +270,11 @@ func (p BenchmarkPoint) ConvertToModelsPoint() models.Point {
 			FirstAbs:        r.FirstAbs,
 			LastAbs:         r.LastAbs,
 			Err:             r.Err,
+			Preview:         r.Preview,
+			// Forensic artifact references: the API detail response carries them
+			// so the frontend can build the payload/response download links.
+			PayloadSHA256: r.PayloadSHA256,
+			ResponsePath:  r.ResponsePath,
 		})
 	}
 	return mp
@@ -244,6 +283,13 @@ func (p BenchmarkPoint) ConvertToModelsPoint() models.Point {
 // SaveRequest saves a benchmark request result
 func SaveRequest(req *BenchmarkRequest) error {
 	return DB.Save(req).Error
+}
+
+// SavePayload indexes one content-addressed payload blob, idempotently: an
+// existing row for the sha256 is left untouched (the blob is immutable and
+// shared across runs, so the first writer wins the metadata).
+func SavePayload(p *BenchmarkPayload) error {
+	return DB.Clauses(clause.OnConflict{DoNothing: true}).Create(p).Error
 }
 
 // GetRequests retrieves all requests for a point

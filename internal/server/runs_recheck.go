@@ -86,12 +86,26 @@ func (s *Server) mergeRecheckIntoOriginal(meta *bench.RecheckMeta, recheckRunID 
 			continue
 		}
 		// Archive the superseded values before overwriting: the merge must never
-		// destroy the record of what was originally measured.
+		// destroy the record of what was originally measured. The old request
+		// rows are deleted below, so their forensic-artifact references ride
+		// along here too — otherwise the pre-recheck payload blobs and response
+		// records would survive on disk with no DB trail pointing at them.
+		var prevReqs []map[string]any
+		if oldReqs, oerr := database.GetRequests(p.ID); oerr == nil {
+			for _, or := range oldReqs {
+				if or.PayloadSHA256 == "" && or.ResponsePath == "" {
+					continue
+				}
+				prevReqs = append(prevReqs, map[string]any{
+					"req_i": or.ReqI, "payload_sha256": or.PayloadSHA256, "response_path": or.ResponsePath,
+				})
+			}
+		}
 		prev, _ := json.Marshal(map[string]any{
 			"all_ok": p.AllOK, "prompt_tokens": p.PromptTokens, "ttft_s": p.TTFTS,
 			"prefill_tok_s": p.PrefillTokS, "decode_tok_s": p.DecodeTokS,
 			"calib_cpt": p.CalibCpt, "calib_src": p.CalibSrc, "ctx_scale": p.CtxScale,
-			"anomalies": p.Anomalies, "err": p.Err,
+			"anomalies": p.Anomalies, "err": p.Err, "prev_reqs": prevReqs,
 		})
 		if err := database.SavePointRevision(&database.PointRevision{
 			RunID: origID, PointID: p.ID, Revision: p.Revision + 1,

@@ -66,6 +66,11 @@ export interface ApiRequestResult {
   first_abs: number
   last_abs: number
   preview?: string
+  /** Forensic artifact references (server data dir relative): sha256 of the
+   *  exact wire body sent, and the path of the assembled response record.
+   *  Absent when artifact persistence was disabled or the write failed. */
+  payload_sha256?: string
+  response_path?: string
 }
 
 /** Wire shape of models.AnomalyInfo (an entry of ApiPoint.anomalies). */
@@ -403,6 +408,12 @@ export interface BenchRow {
    *  (model, scenario, ctx, conc, rep), so len+rep alone are ambiguous. */
   scenario: string
   len: number
+  /** Concurrency of the point (needed to address per-request forensic
+   *  artifacts: the payload/response endpoints key on the full tuple). */
+  conc: number
+  /** Per-request results (wire shape of models.RequestResult), including the
+   *  forensic artifact references; empty only for legacy archives. */
+  reqs: ApiRequestResult[]
   rep: number
   ok: boolean
   promptTokens: number
@@ -533,6 +544,8 @@ export function pointToRow(p: ApiPoint): BenchRow {
     revision: p.revision || 0,
     scenario: p.scenario || '',
     len: p.ctx,
+    conc: p.conc || 1,
+    reqs,
     rep: p.rep,
     ok: !!p.all_ok,
     promptTokens: p.prompt_tokens || 0,

@@ -1,0 +1,193 @@
+package bench
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+
+	"github.com/klauspost/compress/zstd"
+	"github.com/youcd/toolkit/log"
+)
+
+// Per-request forensic artifacts (2026-12-15, after the code/131072 empty-EOS
+// investigation): every benchmark request persists the exact wire body it sent
+// (content-addressed, deduplicated across runs) and the assembled response
+// record (per send). Without them, post-hoc forensics means re-running the
+// whole matrix with temporary dump hooks — exactly the detour that investigation
+// had to take.
+//
+// Format decisions (see /home/ycd/tmp/dsh/128k for the investigation):
+//   - the request blob is the RAW wire JSON, no envelope: replayable with
+//     `zstd -dc x.json.zst | curl --data-binary @-`, diffable byte-for-byte
+//     (key order and float formatting are wire identity), and the sha256 is
+//     over the wire bytes so identical sends across runs dedupe to one blob;
+//   - the response record is the assembled {content, reasoning_content,
+//     finish_reason, usage} — the SSE wire noise (keep-alives, chunk framing)
+//     carries no forensic value and per-request timing already lives in the
+//     benchmark_requests table;
+//   - zstd level 3 (default): one write, occasional read; pure-Go encoder,
+//     no cgo, streaming so the 450KB bodies never double-buffer.
+//
+// Persistence is best-effort by design: a full disk or a read-only mount must
+// never fail a benchmark request. Failures are logged and leave the run
+// measurement untouched.
+
+const (
+	payloadDirName  = "payloads"
+	responseDirName = "responses"
+	// artifactCompressLevel is zstd's default level: best ratio/speed balance
+	// for one-shot writes of code-like text (~4-6x).
+	artifactCompressLevel = zstd.SpeedDefault
+)
+
+// ArtifactStore writes forensic artifacts under a root directory (the server's
+// data dir). A zero root disables persistence; every Store method then returns
+// ok=false and the caller leaves its result fields empty.
+type ArtifactStore struct {
+	root  string
+	runID string
+}
+
+// NewArtifactStore builds a store rooted at root. An empty root disables it.
+func NewArtifactStore(root, runID string) *ArtifactStore {
+	return &ArtifactStore{root: root, runID: runID}
+}
+
+// Enabled reports whether persistence is on.
+func (a *ArtifactStore) Enabled() bool { return a != nil && a.root != "" }
+
+// PayloadBlobPath returns the content-addressed blob path for a payload
+// sha256: <root>/payloads/<sha[:2]>/<sha>.json.zst. Exported because the
+// server derives the same path from a DB reference when serving it.
+func PayloadBlobPath(root, sha256hex string) string {
+	if len(sha256hex) < 2 {
+		return ""
+	}
+	return filepath.Join(root, payloadDirName, sha256hex[:2], sha256hex+".json.zst")
+}
+
+// StorePayload writes raw (uncompressed wire JSON) to the content-addressed
+// blob path and returns its sha256 hex. An existing identical blob is not
+// rewritten (content-addressed dedupe). Writes go through a temp file +
+// rename so concurrent writers of the same content can never leave a torn
+// blob, and a failed write leaves no .tmp behind.
+func (a *ArtifactStore) StorePayload(raw []byte) (sha256hex string, ok bool) {
+	if !a.Enabled() || len(raw) == 0 {
+		return "", false
+	}
+	sum := sha256.Sum256(raw)
+	sha256hex = hex.EncodeToString(sum[:])
+	path := PayloadBlobPath(a.root, sha256hex)
+	if _, err := os.Stat(path); err == nil {
+		return sha256hex, true // already on disk (dedupe across runs/repeats)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		log.GetLogger().Warnf("artifact payload mkdir %s: %v", filepath.Dir(path), err)
+		return "", false
+	}
+	tmp := path + ".tmp"
+	if err := writeZstdFile(tmp, raw); err != nil {
+		log.GetLogger().Warnf("artifact payload write %s: %v", path, err)
+		_ = os.Remove(tmp)
+		return "", false
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		log.GetLogger().Warnf("artifact payload rename %s: %v", path, err)
+		_ = os.Remove(tmp)
+		return "", false
+	}
+	return sha256hex, true
+}
+
+// ResponseRecord is the assembled per-send response artifact: everything a
+// content forensics needs (what the model said, how it stopped, what it
+// charged). Non-200 gateways get the error shape instead.
+type ResponseRecord struct {
+	Content          string         `json:"content"`
+	ReasoningContent string         `json:"reasoning_content,omitempty"`
+	FinishReason     string         `json:"finish_reason,omitempty"`
+	Usage            map[string]any `json:"usage,omitempty"`
+	// Error shape (non-200 responses only).
+	HTTPStatus int    `json:"http_status,omitempty"`
+	ErrorBody  string `json:"error_body,omitempty"`
+}
+
+// StoreResponse writes the response record for one request under
+// <root>/responses/<runID>/<name>.json.zst and returns the path relative to
+// the artifact root (what the DB stores — portable across machines). name
+// must be unique per request within a run (the caller builds it from the
+// scenario/ctx/conc/rep/req tuple).
+func (a *ArtifactStore) StoreResponse(name string, rec ResponseRecord) (relPath string, ok bool) {
+	if !a.Enabled() || name == "" {
+		return "", false
+	}
+	raw, err := json.Marshal(rec)
+	if err != nil {
+		log.GetLogger().Warnf("artifact response marshal %s: %v", name, err)
+		return "", false
+	}
+	rel := filepath.Join(responseDirName, a.runID, name+".json.zst")
+	path := filepath.Join(a.root, rel)
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		log.GetLogger().Warnf("artifact response mkdir %s: %v", filepath.Dir(path), err)
+		return "", false
+	}
+	tmp := path + ".tmp"
+	if err := writeZstdFile(tmp, raw); err != nil {
+		log.GetLogger().Warnf("artifact response write %s: %v", path, err)
+		_ = os.Remove(tmp)
+		return "", false
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		log.GetLogger().Warnf("artifact response rename %s: %v", path, err)
+		_ = os.Remove(tmp)
+		return "", false
+	}
+	return rel, true
+}
+
+// ResponseName builds the per-request response artifact name from the request
+// tuple. Exported for the server-side lookup path and tests.
+func ResponseName(scenario string, ctx, conc, rep, reqI int) string {
+	return fmt.Sprintf("%s_%d_c%d_rep%d_r%d", scenario, ctx, conc, rep, reqI)
+}
+
+// writeZstdFile writes data compressed with zstd to path (atomically via the
+// caller's tmp+rename). Level 3, streaming — the 450KB bodies never buffer
+// twice.
+func writeZstdFile(path string, data []byte) error {
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	enc, err := zstd.NewWriter(f, zstd.WithEncoderLevel(artifactCompressLevel))
+	if err != nil {
+		return err
+	}
+	if _, err := enc.Write(data); err != nil {
+		_ = enc.Close()
+		return err
+	}
+	return enc.Close()
+}
+
+// ReadZstdFile decompresses a zstd file written by this package. Exported for
+// the server's artifact-serving endpoints.
+func ReadZstdFile(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	r, err := zstd.NewReader(f)
+	if err != nil {
+		return nil, err
+	}
+	defer r.Close()
+	return io.ReadAll(r)
+}

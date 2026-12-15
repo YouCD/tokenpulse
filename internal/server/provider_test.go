@@ -58,7 +58,7 @@ func setupTestServer(t *testing.T) *Server {
 		router:  router,
 		runners: make(map[string]*bench.MatrixRunner), // Initialize runners map
 		hubs:    make(map[string]*eventHub),           // Initialize SSE fan-out hubs
-		dataDir: "/tmp/test-data",
+		dataDir: t.TempDir(),                          // per-test artifact root: leftover run goroutines must not litter a shared path
 	}
 
 	server.setupRoutes()

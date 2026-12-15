@@ -47,6 +47,11 @@ type MatrixConfig struct {
 	// nil disables ledger construction entirely. Set programmatically, never
 	// serialized into stored configs.
 	Density DensityStore `json:"-"`
+	// ArtifactDir is the forensic-artifact root (the server's data dir): every
+	// request's wire body and assembled response persist under it (see
+	// payload_store.go). Empty disables persistence. Set programmatically by
+	// the server at run start, never serialized into stored configs.
+	ArtifactDir string `json:"-"`
 }
 
 // RecheckMeta is the merge contract for an in-place re-measure: the source
@@ -173,6 +178,7 @@ func NewMatrixRunner(cfg MatrixConfig, eventCh chan<- any, runID string) *Matrix
 		cfg.APIKey,
 		time.Duration(cfg.TimeoutS)*time.Second,
 	)
+	client.SetArtifactStore(cfg.ArtifactDir, runID)
 
 	return &MatrixRunner{
 		cfg:      cfg,

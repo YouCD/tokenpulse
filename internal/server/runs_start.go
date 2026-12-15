@@ -2,8 +2,14 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"io"
+	"net/http"
+	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/youcd/toolkit/log"
@@ -20,6 +26,9 @@ func (s *Server) startRun(cfg bench.MatrixConfig) string {
 	// Cross-run density ledger: every run persists its observations so the
 	// next run's tiers are built on piecewise history, not just its own probe.
 	cfg.Density = densityStore{}
+	// Forensic artifacts (wire bodies + response records) land under the
+	// server data dir; see bench/payload_store.go.
+	cfg.ArtifactDir = s.dataDir
 
 	// Create event channel for SSE
 	eventCh := make(chan any, 100)
@@ -61,6 +70,15 @@ func (s *Server) startRun(cfg bench.MatrixConfig) string {
 		TimeoutS:      cfg.TimeoutS,
 		CtxScale:      ctxScaleJSON(cfg.CtxScale),
 		RecheckOf:     recheckOfJSON(cfg.RecheckOf),
+	}
+	// Identify the gateway build behind this run (best-effort): sha256 of the
+	// server's /props (llama.cpp: model, chat template, context) and /version
+	// responses. The client never sees the server-rendered prompt — the chat
+	// template is applied server-side — so this is the closest obtainable
+	// server identity for a run. Failures are silent: a run without a
+	// fingerprint is still valid.
+	if attrs := fetchGatewayFingerprint(cfg.GatewayURL); len(attrs) > 0 {
+		placeholder.Meta = database.MetaJSON(attrs)
 	}
 	if err := database.SaveRun(placeholder); err != nil {
 		log.GetLogger().Errorf("Failed to insert running placeholder for %s: %v", runID, err)
@@ -132,6 +150,33 @@ func (s *Server) startRun(cfg bench.MatrixConfig) string {
 }
 
 // saveRunToDatabase saves a completed run to the database
+// fetchGatewayFingerprint best-effort fingerprints the gateway behind a run:
+// GET <root>/props and <root>/version (root = gateway URL without /v1),
+// sha256 of each response body truncated to 16 hex chars. 1.5s timeout per
+// probe; anything missing or slow simply yields no attribute.
+func fetchGatewayFingerprint(gatewayURL string) map[string]string {
+	attrs := make(map[string]string)
+	root := strings.TrimSuffix(gatewayURL, "/v1")
+	client := &http.Client{Timeout: 1500 * time.Millisecond}
+	for _, ep := range []struct{ path, attr string }{
+		{"/props", "gateway.props_sha256"},
+		{"/version", "gateway.version_sha256"},
+	} {
+		resp, err := client.Get(root + ep.path)
+		if err != nil {
+			continue
+		}
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK || len(body) == 0 {
+			continue
+		}
+		sum := sha256.Sum256(body)
+		attrs[ep.attr] = hex.EncodeToString(sum[:])[:16]
+	}
+	return attrs
+}
+
 func (s *Server) saveRunToDatabase(runID string, cfg bench.MatrixConfig, results *bench.MatrixResult) {
 	// Convert config to JSON strings
 	modelsJSON, err := json.Marshal(cfg.Models)
@@ -246,6 +291,7 @@ func (s *Server) saveRunToDatabase(runID string, cfg bench.MatrixConfig, results
 
 	// Save points
 	reqCount := 0
+	payloadShas := make(map[string]bool) // distinct forensic payload blobs to index below
 	for _, point := range results.Points {
 		dbPoint := &database.BenchmarkPoint{
 			RunID:    runID,
@@ -318,11 +364,33 @@ func (s *Server) saveRunToDatabase(runID string, cfg bench.MatrixConfig, results
 				FirstAbs: req.FirstAbs,
 				LastAbs:  req.LastAbs,
 
-				Err: req.Err,
+				Err:     req.Err,
+				Preview: req.Preview,
+
+				PayloadSHA256: req.PayloadSHA256,
+				ResponsePath:  req.ResponsePath,
 			}
 
 			if err := database.SaveRequest(dbReq); err != nil {
 				log.GetLogger().Errorf("Failed to save request for run %s: %v", runID, err)
+			}
+			if req.PayloadSHA256 != "" {
+				payloadShas[req.PayloadSHA256] = true
+			}
+		}
+	}
+
+	// Index the forensic payload blobs this run sent (best-effort: the blobs
+	// are already on disk; a failed index write must not fail the run).
+	for sha := range payloadShas {
+		path := bench.PayloadBlobPath(s.dataDir, sha)
+		if fi, err := os.Stat(path); err == nil {
+			if err := database.SavePayload(&database.BenchmarkPayload{
+				SHA256: sha,
+				Path:   path,
+				Bytes:  fi.Size(),
+			}); err != nil {
+				log.GetLogger().Warnf("payload index %s: %v", sha, err)
 			}
 		}
 	}

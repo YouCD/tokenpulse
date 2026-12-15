@@ -520,6 +520,12 @@ export const useTokenPulseStore = defineStore('tokenpulse', () => {
   const showDrawer = ref(false)
   const drawerTitle = ref('')
   const selectedRequest = ref<any | null>(null)
+  // run_id owning the open drawer: the forensic-artifact endpoints
+  // (GET /api/runs/:run_id/request-payload|response) key on it, and the
+  // drawer can be opened from either the bench records panel (latest run)
+  // or the results context browser (selected run), so it travels with the
+  // drawer rather than being re-derived at render time.
+  const drawerRunId = ref('')
 
   // Getters
   const currentProvider = computed(() =>
@@ -573,15 +579,17 @@ export const useTokenPulseStore = defineStore('tokenpulse', () => {
     editingProvider.value = null
   }
 
-  function openDrawer(title: string, request: any) {
+  function openDrawer(title: string, request: any, runId = '') {
     drawerTitle.value = title
     selectedRequest.value = request
+    drawerRunId.value = runId
     showDrawer.value = true
   }
 
   function closeDrawer() {
     showDrawer.value = false
     selectedRequest.value = null
+    drawerRunId.value = ''
   }
 
   return {
@@ -606,6 +614,7 @@ export const useTokenPulseStore = defineStore('tokenpulse', () => {
     showDrawer,
     drawerTitle,
     selectedRequest,
+    drawerRunId,
 
     // Getters
     currentProvider,

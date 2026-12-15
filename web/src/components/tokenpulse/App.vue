@@ -144,7 +144,11 @@
       size="460px"
       custom-class="tokenpulse-drawer"
     >
-      <RequestDetail v-if="selectedRequest" :request="selectedRequest" />
+      <RequestDetail
+        v-if="selectedRequest"
+        :request="selectedRequest"
+        :run-id="drawerRunId"
+      />
     </el-drawer>
 
     <!-- Provider Dialog -->
@@ -206,6 +210,7 @@ const {
   showDrawer,
   drawerTitle,
   selectedRequest,
+  drawerRunId,
 } = storeToRefs(store)
 
 // ===== App logic composables =====

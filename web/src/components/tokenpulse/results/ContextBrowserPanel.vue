@@ -100,10 +100,12 @@ import { ElMessage } from 'element-plus'
 import { toPng } from 'html-to-image'
 import { formatLength, formatTps, scenarioShort } from '../format'
 import { runAvg, type RunAvg } from '../avg'
-import type { Run } from '../store'
+import { useTokenPulseStore, type Run } from '../store'
 import type { BenchRow as Row } from '../api'
 import PointsTables from '../common/PointsTables.vue'
 import { buildTtftOption, buildDecodeOption, type LenAvg } from './chartOptions'
+
+const store = useTokenPulseStore()
 
 const props = defineProps<{
   run: Run
@@ -212,8 +214,13 @@ function getLenAvgScoped(run: Run, len: number): any {
 }
 
 function handleRowClick(row: Row) {
-  // Emit event to show drawer with request details
-  console.log('Row clicked:', row)
+  // Open the request-detail drawer (metrics + forensic artifact downloads);
+  // the drawer's payload/response endpoints key on this panel's run.
+  store.openDrawer(
+    `档位详情 · ${scenarioShort(row.scenario) || row.scenario} · ctx=${row.len}`,
+    row,
+    props.run.id,
+  )
 }
 
 // Share button: rasterize this panel (html-to-image embeds the ECharts

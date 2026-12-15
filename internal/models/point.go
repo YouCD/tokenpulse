@@ -112,6 +112,14 @@ type RequestResult struct {
 	FirstAbs   float64 `json:"first_abs"`
 	LastAbs    float64 `json:"last_abs"`
 	Preview    string  `json:"preview,omitempty"`
+
+	// Forensic artifact references (see payload_store.go): PayloadSHA256 is
+	// the sha256 of the exact wire body sent (content-addressed blob under
+	// <artifact root>/payloads/), ResponsePath the artifact-root-relative path
+	// of the assembled response record. Both empty when artifact persistence
+	// is disabled or the write failed.
+	PayloadSHA256 string `json:"payload_sha256,omitempty"`
+	ResponsePath  string `json:"response_path,omitempty"`
 }
 
 // RunSummary represents a high-level summary of a benchmark run

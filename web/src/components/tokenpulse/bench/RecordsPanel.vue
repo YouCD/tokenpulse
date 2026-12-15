@@ -90,10 +90,12 @@
 import { computed } from 'vue'
 import { List } from '@element-plus/icons-vue'
 import { formatClock, formatDuration, scenarioShort } from '../format'
-import type { Run } from '../store'
+import { useTokenPulseStore, type Run } from '../store'
 import type { BenchRow as Row } from '../api'
 import type { LiveState } from '../composables/useLiveRun'
 import PointsTables from '../common/PointsTables.vue'
+
+const store = useTokenPulseStore()
 
 const props = defineProps<{
   live: LiveState
@@ -225,7 +227,13 @@ function spanFor(table: { scenario: string; rows: Row[] }): { scenario: string; 
 }
 
 function handleRowClick(row: Row) {
-  // Emit event to show drawer with request details
-  console.log('Row clicked:', row)
+  // Open the request-detail drawer (metrics + forensic artifact downloads):
+  // the drawer's payload/response endpoints key on the owning run, which here
+  // is the panel's current run.
+  store.openDrawer(
+    `档位详情 · ${scenarioShort(row.scenario) || row.scenario} · ctx=${row.len}`,
+    row,
+    recordsRun.value?.id || '',
+  )
 }
 </script>

@@ -263,6 +263,16 @@ func (s *Server) handleAnnotateRun(c *gin.Context) {
 			}
 			meta[k] = v
 		}
+		// 服务器写入的 gateway.* 指纹属性不参与用户替换：它们标识 run
+		// 背后的网关构建（模型 + 模板 + 版本），不是用户数据；用户编辑
+		// 属性表时原样保留（用户显式给了同名键则尊重用户值）。
+		for k, v := range database.ParseMetaJSON(run.Meta) {
+			if strings.HasPrefix(k, "gateway.") {
+				if _, exists := meta[k]; !exists {
+					meta[k] = v
+				}
+			}
+		}
 		run.Meta = database.MetaJSON(meta)
 	}
 	if err := database.SaveRun(run); err != nil {

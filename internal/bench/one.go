@@ -13,7 +13,6 @@ import (
 
 	"github.com/go-resty/resty/v2"
 	"github.com/youcd/toolkit/log"
-	"go.uber.org/zap/zapcore"
 )
 
 // Sentinel errors for request failures
@@ -105,7 +104,15 @@ type RequestResult = models.RequestResult
 
 // BenchmarkClient wraps the HTTP client for benchmark requests
 type BenchmarkClient struct {
-	client *resty.Client
+	client    *resty.Client
+	artifacts *ArtifactStore // nil = forensic artifact persistence disabled
+}
+
+// SetArtifactStore enables forensic persistence of every request's wire body
+// and assembled response under root (the server data dir), tagged with runID.
+// Called once per runner; an empty root disables persistence.
+func (bc *BenchmarkClient) SetArtifactStore(root, runID string) {
+	bc.artifacts = NewArtifactStore(root, runID)
 }
 
 // NewBenchmarkClient creates a new benchmark client
@@ -145,17 +152,13 @@ func (bc *BenchmarkClient) One(ctx context.Context, params RequestParams) (*Requ
 	// TRANSIENT_RETRY_MAX=2 / TRANSIENT_RETRY_BASE_S=1.0 linear backoff): a
 	// connection reset or EOF must not poison a whole measurement point.
 	// A cancelled context is never retried.
+	//
+	// The exact wire body is no longer dumped to the debug log: it persists as
+	// a forensic artifact (payload_store.go — content-addressed blob, served
+	// by GET /api/runs/:id/request-payload), which supersedes the old dump at
+	// lower cost (no pre-send marshal of 128K-token payloads, no ~500KB log
+	// lines) and better access (download / replay instead of log spelunking).
 	payload := buildPayload(params)
-	// Debug-level dump of the exact wire body: when a gateway answers with an
-	// empty stream or a nonsensical 4xx, the first question is always "what did
-	// we actually send". Gated on the log level so info-level runs never pay
-	// for marshaling a 128K-token payload on every request.
-	if log.GetLogger().Desugar().Core().Enabled(zapcore.DebugLevel) {
-		if raw, merr := json.Marshal(payload); merr == nil {
-			log.GetLogger().Debugf("outgoing POST /chat/completions %s/req%d — %d bytes: %s",
-				pointLabel(params.Model, params.Scenario, params.Ctx, params.Conc, params.Rep), params.ReqI, len(raw), raw)
-		}
-	}
 
 	var resp *resty.Response
 	var err error
@@ -175,6 +178,10 @@ func (bc *BenchmarkClient) One(ctx context.Context, params RequestParams) (*Requ
 		}
 	}
 	if err != nil {
+		// The request went out (or tried to) but nothing came back: keep the
+		// wire body — "what did we send" is exactly the question for a
+		// transport failure.
+		bc.storeArtifacts(params, payload, nil, 0, nil, result)
 		result.Err = fmt.Sprintf("request failed: %v", err)
 		return result, fmt.Errorf("request failed: %w", err)
 	}
@@ -187,6 +194,7 @@ func (bc *BenchmarkClient) One(ctx context.Context, params RequestParams) (*Requ
 
 	if resp.StatusCode() != 200 {
 		body, _ := io.ReadAll(resp.RawBody())
+		bc.storeArtifacts(params, payload, nil, resp.StatusCode(), body, result)
 		result.Err = fmt.Sprintf("HTTP %d: %s", resp.StatusCode(), string(body)[:min(len(body), 200)])
 		// Record the status so the matrix's fatal-error breaker can tell a
 		// deterministic rejection (4xx: bad model id, bad auth) from a
@@ -198,10 +206,16 @@ func (bc *BenchmarkClient) One(ctx context.Context, params RequestParams) (*Requ
 	// Parse SSE stream and finalize metrics
 	st, err := bc.consumeStream(ctx, params, startTime, resp.RawBody())
 	if err != nil {
+		bc.storeArtifacts(params, payload, nil, 0, nil, result)
 		result.Err = "context cancelled"
 		return result, err
 	}
 	finalizeResult(st, startTime, result)
+
+	// Forensic artifacts: the exact wire body + the assembled response. The
+	// stream is fully consumed and every metric is final by this point, so the
+	// marshaling/compression/write here sit outside the measurement window.
+	bc.storeArtifacts(params, payload, st, 0, nil, result)
 
 	// Soft context overflow (LLM-SPEED _is_soft_ctx_overflow): some gateways
 	// answer an oversized prompt with HTTP 200 + a tiny "prompt too long"
@@ -234,6 +248,52 @@ func (bc *BenchmarkClient) One(ctx context.Context, params RequestParams) (*Requ
 	}
 
 	return result, nil
+}
+
+// storeArtifacts persists one request's forensic artifacts: the
+// content-addressed wire-body blob plus the response record. st == nil with
+// httpStatus == 0 means nothing was answered (transport failure) — only the
+// payload is stored. httpStatus != 0 stores the error-shaped record instead
+// of the assembled one. Best-effort by contract: failures are logged inside
+// the store and leave the result references empty; this must never affect the
+// measurement.
+func (bc *BenchmarkClient) storeArtifacts(params RequestParams, payload map[string]any, st *streamState, httpStatus int, errBody []byte, result *RequestResult) {
+	if !bc.artifacts.Enabled() {
+		return
+	}
+	if raw, merr := json.Marshal(payload); merr == nil {
+		if sha, ok := bc.artifacts.StorePayload(raw); ok {
+			result.PayloadSHA256 = sha
+		}
+	} else {
+		log.GetLogger().Warnf("artifact payload marshal %s/req%d: %v",
+			pointLabel(params.Model, params.Scenario, params.Ctx, params.Conc, params.Rep), params.ReqI, merr)
+	}
+	if st == nil && httpStatus == 0 {
+		return
+	}
+	var rec ResponseRecord
+	if httpStatus != 0 {
+		rec = ResponseRecord{HTTPStatus: httpStatus, ErrorBody: string(errBody)}
+	} else {
+		rec = ResponseRecord{
+			Content:          st.previewContent.String(),
+			ReasoningContent: st.previewReason.String(),
+			FinishReason:     st.finishReason,
+			Usage:            st.usage,
+		}
+	}
+	name := ResponseName(params.Scenario, params.Ctx, params.Conc, params.Rep, params.ReqI)
+	if rel, ok := bc.artifacts.StoreResponse(name, rec); ok {
+		result.ResponsePath = rel
+	}
+	// Debug-level breadcrumb replacing the old wire-body dump: says WHERE the
+	// request's forensics landed without marshaling or logging the body.
+	if result.PayloadSHA256 != "" || result.ResponsePath != "" {
+		log.GetLogger().Debugf("forensic artifacts %s/req%d: payload=sha256:%s response=%s",
+			pointLabel(params.Model, params.Scenario, params.Ctx, params.Conc, params.Rep), params.ReqI,
+			result.PayloadSHA256, result.ResponsePath)
+	}
 }
 
 // buildPayload constructs the OpenAI chat-completions request payload
