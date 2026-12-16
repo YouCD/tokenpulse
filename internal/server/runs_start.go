@@ -2,14 +2,9 @@ package server
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
-	"io"
-	"net/http"
 	"os"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/youcd/toolkit/log"
@@ -70,15 +65,6 @@ func (s *Server) startRun(cfg bench.MatrixConfig) string {
 		TimeoutS:      cfg.TimeoutS,
 		CtxScale:      ctxScaleJSON(cfg.CtxScale),
 		RecheckOf:     recheckOfJSON(cfg.RecheckOf),
-	}
-	// Identify the gateway build behind this run (best-effort): sha256 of the
-	// server's /props (llama.cpp: model, chat template, context) and /version
-	// responses. The client never sees the server-rendered prompt — the chat
-	// template is applied server-side — so this is the closest obtainable
-	// server identity for a run. Failures are silent: a run without a
-	// fingerprint is still valid.
-	if attrs := fetchGatewayFingerprint(cfg.GatewayURL); len(attrs) > 0 {
-		placeholder.Meta = database.MetaJSON(attrs)
 	}
 	if err := database.SaveRun(placeholder); err != nil {
 		log.GetLogger().Errorf("Failed to insert running placeholder for %s: %v", runID, err)
@@ -150,33 +136,6 @@ func (s *Server) startRun(cfg bench.MatrixConfig) string {
 }
 
 // saveRunToDatabase saves a completed run to the database
-// fetchGatewayFingerprint best-effort fingerprints the gateway behind a run:
-// GET <root>/props and <root>/version (root = gateway URL without /v1),
-// sha256 of each response body truncated to 16 hex chars. 1.5s timeout per
-// probe; anything missing or slow simply yields no attribute.
-func fetchGatewayFingerprint(gatewayURL string) map[string]string {
-	attrs := make(map[string]string)
-	root := strings.TrimSuffix(gatewayURL, "/v1")
-	client := &http.Client{Timeout: 1500 * time.Millisecond}
-	for _, ep := range []struct{ path, attr string }{
-		{"/props", "gateway.props_sha256"},
-		{"/version", "gateway.version_sha256"},
-	} {
-		resp, err := client.Get(root + ep.path)
-		if err != nil {
-			continue
-		}
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		_ = resp.Body.Close()
-		if resp.StatusCode != http.StatusOK || len(body) == 0 {
-			continue
-		}
-		sum := sha256.Sum256(body)
-		attrs[ep.attr] = hex.EncodeToString(sum[:])[:16]
-	}
-	return attrs
-}
-
 func (s *Server) saveRunToDatabase(runID string, cfg bench.MatrixConfig, results *bench.MatrixResult) {
 	// Convert config to JSON strings
 	modelsJSON, err := json.Marshal(cfg.Models)

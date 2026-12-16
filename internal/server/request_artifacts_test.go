@@ -1,8 +1,6 @@
 package server
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -273,64 +271,5 @@ func TestSafeArtifactPath(t *testing.T) {
 		if _, err := safeArtifactPath(root, bad); err == nil {
 			t.Errorf("path %q should be rejected", bad)
 		}
-	}
-}
-
-// fetchGatewayFingerprint fingerprints a reachable gateway and degrades
-// silently on unreachable/missing endpoints.
-func TestFetchGatewayFingerprint(t *testing.T) {
-	propsBody := `{"model_path":"q4.bin","n_ctx":16384}`
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/props":
-			_, _ = w.Write([]byte(propsBody))
-		case "/version":
-			_, _ = w.Write([]byte(`{"version":"b4521"}`))
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}))
-	defer srv.Close()
-
-	attrs := fetchGatewayFingerprint(srv.URL + "/v1")
-	sum := sha256.Sum256([]byte(propsBody))
-	if attrs["gateway.props_sha256"] != hex.EncodeToString(sum[:])[:16] {
-		t.Errorf("props sha = %q, want %q", attrs["gateway.props_sha256"], hex.EncodeToString(sum[:])[:16])
-	}
-	if len(attrs["gateway.version_sha256"]) != 16 {
-		t.Errorf("version sha = %q", attrs["gateway.version_sha256"])
-	}
-
-	// Unreachable gateway: empty attributes, no panic, no hang past timeout.
-	if attrs := fetchGatewayFingerprint("http://127.0.0.1:1/v1"); len(attrs) != 0 {
-		t.Errorf("unreachable gateway attrs = %v, want empty", attrs)
-	}
-}
-
-// The gateway fingerprint attributes written at run start must survive a user
-// meta edit (the annotate endpoint replaces the user-visible table wholesale).
-func TestAnnotatePreservesGatewayFingerprint(t *testing.T) {
-	server := setupTestServer(t)
-	insertMetaRun(t, "art-meta-1", `{"gateway.props_sha256":"abc123","gateway.version_sha256":"def456"}`)
-
-	w := putAnnotate(t, server, "art-meta-1", map[string]any{
-		"model_id": "m1",
-		"note":     "",
-		"meta":     map[string]string{"engine": "vLLM"},
-	})
-	if w.Code != http.StatusOK {
-		t.Fatalf("annotate: want 200, got %d: %s", w.Code, w.Body.String())
-	}
-
-	run, err := database.GetRun("art-meta-1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	meta := database.ParseMetaJSON(run.Meta)
-	if meta["engine"] != "vLLM" {
-		t.Errorf("user meta lost: %v", meta)
-	}
-	if meta["gateway.props_sha256"] != "abc123" || meta["gateway.version_sha256"] != "def456" {
-		t.Errorf("gateway fingerprint lost: %v", meta)
 	}
 }
