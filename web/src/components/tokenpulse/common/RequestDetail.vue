@@ -433,6 +433,7 @@ function formatTps(v: number): string {
   border-radius: 9px;
   padding: 8px 11px;
   background: var(--inp-bg);
+  text-align: center;
 }
 
 .dl {
