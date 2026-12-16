@@ -1,7 +1,7 @@
 package bench
 
 import (
-	"crypto/sha1"
+	"crypto/sha1" //nolint:gosec // G505: non-cryptographic corpus fingerprint — key stability across versions outweighs hash strength
 	"encoding/hex"
 	"io"
 	"sort"
@@ -96,12 +96,12 @@ func corpusFP(docs []string) string {
 	// allocation: the fingerprint byte sequence (and therefore the value) is
 	// identical to strings.Join(docs, "\x00"), so existing ledger keys stay
 	// valid, but the hot path no longer copies every corpus on each call.
-	h := sha1.New()
+	h := sha1.New() //nolint:gosec // G401: fingerprint only, not a security boundary
 	for i, d := range docs {
 		if i > 0 {
 			h.Write([]byte{0})
 		}
-		io.WriteString(h, d)
+		_, _ = io.WriteString(h, d)
 	}
 	sum := h.Sum(nil)
 	return hex.EncodeToString(sum)[:12]
@@ -121,6 +121,28 @@ func LedgerKey(model, scenario string) (string, bool) {
 		return "", false
 	}
 	return ledgerKey(model, scenario, fp), true
+}
+
+// Subs returns the materialized sub-tables for a key (diagnostics/tests).
+func (d *DensityLedger) Subs(model, scenario string, docs []string) []DensitySub {
+	if d == nil {
+		return nil
+	}
+	fp := corpusFP(docs)
+	if fp == "" {
+		return nil
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	subs, _ := d.loadLocked(ledgerKey(model, scenario, fp))
+	// Deep-copy: the cached view must not be mutable (or raceable) through the
+	// slice handed to diagnostics/tests.
+	out := make([]DensitySub, len(subs))
+	for i, s := range subs {
+		out[i] = s
+		out[i].Anchors = append([][2]float64(nil), s.Anchors...)
+	}
+	return out
 }
 
 // note records one measured observation: appends it to the store (the only
@@ -153,28 +175,6 @@ func (d *DensityLedger) note(model, scenario string, docs []string, needChars, p
 		return
 	}
 	d.subs[key] = ledgerNoteInto(subs, obs.Chars, obs.Real, obs.Dens, source, now)
-}
-
-// Subs returns the materialized sub-tables for a key (diagnostics/tests).
-func (d *DensityLedger) Subs(model, scenario string, docs []string) []DensitySub {
-	if d == nil {
-		return nil
-	}
-	fp := corpusFP(docs)
-	if fp == "" {
-		return nil
-	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	subs, _ := d.loadLocked(ledgerKey(model, scenario, fp))
-	// Deep-copy: the cached view must not be mutable (or raceable) through the
-	// slice handed to diagnostics/tests.
-	out := make([]DensitySub, len(subs))
-	for i, s := range subs {
-		out[i] = s
-		out[i].Anchors = append([][2]float64(nil), s.Anchors...)
-	}
-	return out
 }
 
 // loadLocked materializes a key's sub-tables from the store (lazy, cached).
@@ -272,9 +272,9 @@ func (d *DensityLedger) needChars(model, scenario string, docs []string, target 
 // density tolerance, then anchor merge/monotonic/thin). The single merge
 // entry point: run-start materialization and in-run notes share it, so the
 // two calibers cannot diverge.
-func ledgerNoteInto(subs []DensitySub, chars, real, density float64, source string, now float64) []DensitySub {
+func ledgerNoteInto(subs []DensitySub, chars, realTok, density float64, source string, now float64) []DensitySub {
 	subs, idx := ledgerPick(subs, density, source, now)
-	subs[idx].Anchors = ledgerAdd(subs[idx].Anchors, chars, real)
+	subs[idx].Anchors = ledgerAdd(subs[idx].Anchors, chars, realTok)
 	return subs
 }
 
@@ -295,11 +295,11 @@ func ledgerPick(subs []DensitySub, density float64, source string, now float64) 
 			}
 		}
 		if best >= 0 {
-			subs[best].Seen = now
+			subs[best].Seen = now //nolint:gosec // G602: best is a range index into subs, in range by construction
 			// Source is filled once and never overwritten: the machine that
 			// created the table is its caliber provenance.
-			if subs[best].Source == "" {
-				subs[best].Source = source
+			if subs[best].Source == "" { //nolint:gosec // G602: best is a range index into subs, in range by construction
+				subs[best].Source = source //nolint:gosec // G602: best is a range index into subs, in range by construction
 			}
 			return subs, best
 		}
@@ -307,7 +307,7 @@ func ledgerPick(subs []DensitySub, density float64, source string, now float64) 
 	if len(subs) >= DensityLedgerMaxSubtables {
 		lru := 0
 		for i := 1; i < len(subs); i++ {
-			if subs[i].Seen < subs[lru].Seen {
+			if subs[i].Seen < subs[lru].Seen { //nolint:gosec // G602: lru only ever holds indices produced by the range loop
 				lru = i
 			}
 		}
@@ -321,11 +321,11 @@ func ledgerPick(subs []DensitySub, density float64, source string, now float64) 
 // (new wins), char-ascending order, tokens forced monotonic (a reading that
 // goes backwards signals a caliber mismatch and is dropped, never folded),
 // density clamp, and equal-distance thinning that keeps the max anchor.
-func ledgerAdd(anchors [][2]float64, chars, real float64) [][2]float64 {
-	if chars <= 0 || real <= 0 {
+func ledgerAdd(anchors [][2]float64, chars, realTok float64) [][2]float64 {
+	if chars <= 0 || realTok <= 0 {
 		return anchors
 	}
-	if !(chars/real >= 0.3 && chars/real <= 20) {
+	if !(chars/realTok >= 0.3 && chars/realTok <= 20) {
 		return anchors
 	}
 	pts := make([][2]float64, 0, len(anchors)+1)
@@ -334,7 +334,7 @@ func ledgerAdd(anchors [][2]float64, chars, real float64) [][2]float64 {
 			pts = append(pts, p)
 		}
 	}
-	pts = append(pts, [2]float64{chars, real})
+	pts = append(pts, [2]float64{chars, realTok})
 	sort.Slice(pts, func(i, j int) bool { return pts[i][0] < pts[j][0] })
 	mono := make([][2]float64, 0, len(pts))
 	for _, p := range pts {
@@ -350,7 +350,7 @@ func ledgerAdd(anchors [][2]float64, chars, real float64) [][2]float64 {
 	// anchors). On rejection, keep the pre-existing anchors untouched.
 	survived := false
 	for _, p := range mono {
-		if p[0] == chars && p[1] == real {
+		if p[0] == chars && p[1] == realTok {
 			survived = true
 			break
 		}
@@ -361,11 +361,8 @@ func ledgerAdd(anchors [][2]float64, chars, real float64) [][2]float64 {
 	if len(mono) > DensityLedgerMaxPoints {
 		step := float64(len(mono)) / DensityLedgerMaxPoints
 		kept := make([][2]float64, 0, DensityLedgerMaxPoints)
-		for i := 0; i < DensityLedgerMaxPoints-1; i++ {
-			idx := int(float64(i) * step)
-			if idx > len(mono)-1 {
-				idx = len(mono) - 1
-			}
+		for i := range DensityLedgerMaxPoints - 1 {
+			idx := min(int(float64(i)*step), len(mono)-1)
 			kept = append(kept, mono[idx])
 		}
 		if kept[len(kept)-1][0] < mono[len(mono)-1][0] {
@@ -396,7 +393,7 @@ func ledgerInterp(anchors [][2]float64, target int, fallback float64) int {
 		// regression case: target 131072 vs min anchor 131219 (0.11% below) now
 		// gets 162702*131072/131219 ≈ 162520 chars instead of the prior.
 		if anchors[0][1] > 0 && anchors[0][0] > 0 && t >= anchors[0][1]*ledgerDownExtrapTol {
-			return int(anchors[0][0] * t / anchors[0][1] + 0.5)
+			return int(anchors[0][0]*t/anchors[0][1] + 0.5)
 		}
 		return 0
 	}

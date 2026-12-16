@@ -11,10 +11,7 @@
         <!-- Fold/expand toggle: folded, the sidebar becomes a 46px rail (see
              .bench-grid.side-collapsed) so a long run gets the full width for
              monitor + records; the stop button stays reachable as an icon. -->
-        <el-tooltip
-          :content="props.collapsed ? '展开测试配置' : '折叠测试配置'"
-          placement="top"
-        >
+        <el-tooltip :content="props.collapsed ? '展开测试配置' : '折叠测试配置'" placement="top">
           <el-button class="cfg-collapse-btn" size="small" @click="emit('toggle-collapse')">
             <el-icon><component :is="props.collapsed ? ArrowRight : ArrowLeft" /></el-icon>
           </el-button>
@@ -137,7 +134,13 @@
 
       <div class="cfg-row">
         <el-form-item label="重复" class="tight-item">
-          <el-input-number v-model="props.selection.repeats" :min="1" :max="5" size="small" style="width: 72px" />
+          <el-input-number
+            v-model="props.selection.repeats"
+            :min="1"
+            :max="5"
+            size="small"
+            style="width: 72px"
+          />
         </el-form-item>
       </div>
       <div class="cfg-row">
@@ -185,7 +188,6 @@
           </el-tooltip>
         </el-form-item>
       </div>
-
     </el-form>
 
     <!-- Vertical label for the folded rail: without it the 46px strip is two
@@ -456,5 +458,4 @@ function handleProviderChange(providerId: string) {
   /* gap between the 全选 chip and the checkbox group */
   gap: 10px;
 }
-
 </style>

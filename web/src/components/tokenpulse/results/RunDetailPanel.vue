@@ -24,7 +24,11 @@
           content="括号 = 本 run 中 all_ok=0 的档位数（如 400 被拒）。偏档/偏短只是标记、档位本身成功，不计入此按钮；重测它们用行内 ↻。新建 run 只跑失败档；台账已含本轮观测，重测按完整上下文收敛"
           placement="top"
         >
-          <el-button size="small" class="recheck-failed-btn" @click="$emit('recheck-failed', props.run.id)">
+          <el-button
+            size="small"
+            class="recheck-failed-btn"
+            @click="$emit('recheck-failed', props.run.id)"
+          >
             重测失败档（{{ failedCount }}）
           </el-button>
         </el-tooltip>
@@ -33,11 +37,7 @@
           content="按实测偏差校正重测（新建 run）"
           placement="top"
         >
-          <el-button
-            size="small"
-            class="recheck-btn"
-            @click="$emit('recheck-run', props.run.id)"
-          >
+          <el-button size="small" class="recheck-btn" @click="$emit('recheck-run', props.run.id)">
             <el-icon><RefreshRight /></el-icon>
           </el-button>
         </el-tooltip>
@@ -91,7 +91,8 @@
         <div class="meta-l">场景时间线（各场景实测起止）</div>
         <div class="scen-spans">
           <span v-for="sp in props.run.scenarioSpans" :key="sp.scenario" class="scen-span mono">
-            {{ scenarioShort(sp.scenario) }} {{ formatClock(sp.start_abs) }} → {{ formatClock(sp.end_abs) }}（{{ formatDuration(sp.span_s * 1000) }}）
+            {{ scenarioShort(sp.scenario) }} {{ formatClock(sp.start_abs) }} →
+            {{ formatClock(sp.end_abs) }}（{{ formatDuration(sp.span_s * 1000) }}）
           </span>
         </div>
       </div>
@@ -192,9 +193,7 @@ defineEmits<{
 // any point failed (e.g. a hard 400 overflow tier), because a failed tier
 // produces no ledger observation and can never converge on its own.
 // Re-measure entries open only once the run is over (README 宗旨 #3).
-const recheckEnabled = computed(() =>
-  !['pending', 'running'].includes(String(props.run.status)),
-)
+const recheckEnabled = computed(() => !['pending', 'running'].includes(String(props.run.status)))
 
 const failedCount = computed(
   () => ((props.run?.rows || []) as { ok: boolean }[]).filter((r) => !r.ok).length,
@@ -308,7 +307,6 @@ function flashSaved() {
 </script>
 
 <style scoped>
-
 /* The 模型 ID caption and its scenario tags share one row. The caption belongs
    to the field below it; the tags describe the run, so space-between pushes
    them to the far edge instead of letting them wrap under the caption — which

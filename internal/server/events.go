@@ -6,9 +6,10 @@ import (
 	"net/http"
 	"sync"
 
+	"tokenpulse/internal/bench"
+
 	"github.com/gin-gonic/gin"
 	"github.com/youcd/toolkit/log"
-	"tokenpulse/internal/bench"
 )
 
 // subscriberChannelBuf is the per-subscriber event buffer. Result events are

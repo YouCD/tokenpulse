@@ -63,25 +63,7 @@ func (s *Server) mergeRecheckIntoOriginal(meta *bench.RecheckMeta, recheckRunID 
 		if len(tset) > 0 && !tset[key] {
 			continue
 		}
-		// Pair by rep: with repeats > 1 each session round merges onto its own
-		// row, so rep + revision stays unique per row (the displayed 轮次).
-		var rc, fallback *database.BenchmarkPoint
-		for j := range rcPts {
-			q := &rcPts[j]
-			if q.Scenario != p.Scenario || q.Ctx != p.Ctx {
-				continue
-			}
-			if q.Rep == p.Rep {
-				rc = q
-				break
-			}
-			if fallback == nil {
-				fallback = q
-			}
-		}
-		if rc == nil {
-			rc = fallback
-		}
+		rc := findRecheckPoint(rcPts, p)
 		if rc == nil {
 			continue
 		}
@@ -90,53 +72,9 @@ func (s *Server) mergeRecheckIntoOriginal(meta *bench.RecheckMeta, recheckRunID 
 		// rows are deleted below, so their forensic-artifact references ride
 		// along here too — otherwise the pre-recheck payload blobs and response
 		// records would survive on disk with no DB trail pointing at them.
-		var prevReqs []map[string]any
-		if oldReqs, oerr := database.GetRequests(p.ID); oerr == nil {
-			for _, or := range oldReqs {
-				if or.PayloadSHA256 == "" && or.ResponsePath == "" {
-					continue
-				}
-				prevReqs = append(prevReqs, map[string]any{
-					"req_i": or.ReqI, "payload_sha256": or.PayloadSHA256, "response_path": or.ResponsePath,
-				})
-			}
-		}
-		prev, _ := json.Marshal(map[string]any{
-			"all_ok": p.AllOK, "prompt_tokens": p.PromptTokens, "ttft_s": p.TTFTS,
-			"prefill_tok_s": p.PrefillTokS, "decode_tok_s": p.DecodeTokS,
-			"calib_cpt": p.CalibCpt, "calib_src": p.CalibSrc, "ctx_scale": p.CtxScale,
-			"anomalies": p.Anomalies, "err": p.Err, "prev_reqs": prevReqs,
-		})
-		if err := database.SavePointRevision(&database.PointRevision{
-			RunID: origID, PointID: p.ID, Revision: p.Revision + 1,
-			PrevJSON: string(prev), Note: recheckRunID,
-		}); err != nil {
-			log.GetLogger().Errorf("recheck merge: archive revision for point %d: %v", p.ID, err)
-		}
+		archivePointRevision(p, origID, recheckRunID)
 		// In-place update: the merged session's measurements replace the row.
-		p.Model = rc.Model
-		p.AllOK = rc.AllOK
-		p.PromptTokens = rc.PromptTokens
-		p.TTFTS = rc.TTFTS
-		p.PrefillTokS = rc.PrefillTokS
-		p.DecodeTokS = rc.DecodeTokS
-		p.PrefillNetTokS = rc.PrefillNetTokS
-		p.CacheHit = rc.CacheHit
-		p.PrefillUncached = rc.PrefillUncached
-		p.CalibCpt = rc.CalibCpt
-		p.CalibSrc = rc.CalibSrc
-		p.CtxScale = rc.CtxScale
-		p.DecodeTokSAdj = rc.DecodeTokSAdj
-		p.DecodeTimeMs = rc.DecodeTimeMs
-		p.RttMs = rc.RttMs
-		p.StallMs = rc.StallMs
-		p.StallCount = rc.StallCount
-		p.MaxGapMs = rc.MaxGapMs
-		p.TotalS = rc.TotalS
-		p.Err = rc.Err
-		p.Anomalies = rc.Anomalies
-		p.Revision++
-		p.LastRecheckAt = float64(time.Now().Unix())
+		applyRecheckMeasurements(p, rc)
 		if err := database.SavePoint(p); err != nil {
 			log.GetLogger().Errorf("recheck merge: update point %d: %v", p.ID, err)
 			continue
@@ -157,6 +95,97 @@ func (s *Server) mergeRecheckIntoOriginal(meta *bench.RecheckMeta, recheckRunID 
 		merged++
 	}
 	// Recompute run-level aggregates from the merged points.
+	recomputeRunAggregates(origRow, origPts)
+	if err := database.SaveRun(origRow); err != nil {
+		log.GetLogger().Errorf("recheck merge: save source run %s: %v", origID, err)
+		return
+	}
+	log.GetLogger().Infof("recheck merge: %d point(s) of run %s updated in place from run %s", merged, origID, recheckRunID)
+}
+
+// findRecheckPoint pairs a source point with its re-measure counterpart:
+// an exact rep match wins (with repeats > 1 each session round merges onto
+// its own row, so rep + revision stays unique per row — the displayed 轮次);
+// otherwise the first point of the same scenario/ctx is the fallback.
+func findRecheckPoint(rcPts []database.BenchmarkPoint, p *database.BenchmarkPoint) *database.BenchmarkPoint {
+	var fallback *database.BenchmarkPoint
+	for j := range rcPts {
+		q := &rcPts[j]
+		if q.Scenario != p.Scenario || q.Ctx != p.Ctx {
+			continue
+		}
+		if q.Rep == p.Rep {
+			return q
+		}
+		if fallback == nil {
+			fallback = q
+		}
+	}
+	return fallback
+}
+
+// archivePointRevision snapshots a point's superseded measurements (plus the
+// forensic-artifact references of its old request rows) into point_revisions
+// before a merge overwrites them.
+func archivePointRevision(p *database.BenchmarkPoint, origID, recheckRunID string) {
+	var prevReqs []map[string]any
+	if oldReqs, oerr := database.GetRequests(p.ID); oerr == nil {
+		for _, or := range oldReqs {
+			if or.PayloadSHA256 == "" && or.ResponsePath == "" {
+				continue
+			}
+			prevReqs = append(prevReqs, map[string]any{
+				"req_i": or.ReqI, "payload_sha256": or.PayloadSHA256, "response_path": or.ResponsePath,
+			})
+		}
+	}
+	prev, err := json.Marshal(map[string]any{
+		"all_ok": p.AllOK, "prompt_tokens": p.PromptTokens, "ttft_s": p.TTFTS,
+		"prefill_tok_s": p.PrefillTokS, "decode_tok_s": p.DecodeTokS,
+		"calib_cpt": p.CalibCpt, "calib_src": p.CalibSrc, "ctx_scale": p.CtxScale,
+		"anomalies": p.Anomalies, "err": p.Err, "prev_reqs": prevReqs,
+	})
+	if err != nil {
+		log.GetLogger().Errorf("recheck merge: archive marshal for point %d: %v", p.ID, err)
+	}
+	if serr := database.SavePointRevision(&database.PointRevision{
+		RunID: origID, PointID: p.ID, Revision: p.Revision + 1,
+		PrevJSON: string(prev), Note: recheckRunID,
+	}); serr != nil {
+		log.GetLogger().Errorf("recheck merge: archive revision for point %d: %v", p.ID, serr)
+	}
+}
+
+// applyRecheckMeasurements overwrites a source point's measurements with the
+// re-measured session's values (in-place update; the row keeps its identity).
+func applyRecheckMeasurements(p, rc *database.BenchmarkPoint) {
+	p.Model = rc.Model
+	p.AllOK = rc.AllOK
+	p.PromptTokens = rc.PromptTokens
+	p.TTFTS = rc.TTFTS
+	p.PrefillTokS = rc.PrefillTokS
+	p.DecodeTokS = rc.DecodeTokS
+	p.PrefillNetTokS = rc.PrefillNetTokS
+	p.CacheHit = rc.CacheHit
+	p.PrefillUncached = rc.PrefillUncached
+	p.CalibCpt = rc.CalibCpt
+	p.CalibSrc = rc.CalibSrc
+	p.CtxScale = rc.CtxScale
+	p.DecodeTokSAdj = rc.DecodeTokSAdj
+	p.DecodeTimeMs = rc.DecodeTimeMs
+	p.RttMs = rc.RttMs
+	p.StallMs = rc.StallMs
+	p.StallCount = rc.StallCount
+	p.MaxGapMs = rc.MaxGapMs
+	p.TotalS = rc.TotalS
+	p.Err = rc.Err
+	p.Anomalies = rc.Anomalies
+	p.Revision++
+	p.LastRecheckAt = float64(time.Now().Unix())
+}
+
+// recomputeRunAggregates recomputes a run's level figures from its points.
+func recomputeRunAggregates(origRow *database.BenchmarkRun, origPts []database.BenchmarkPoint) {
 	var totalDecode, totalPrefill, totalTTFT float64
 	var pointCount int
 	allOK := true
@@ -182,11 +211,6 @@ func (s *Server) mergeRecheckIntoOriginal(meta *bench.RecheckMeta, recheckRunID 
 	origRow.AvgDecodeSpeed = totalDecode
 	origRow.AvgPrefillSpeed = totalPrefill
 	origRow.AvgTTFT = totalTTFT
-	if err := database.SaveRun(origRow); err != nil {
-		log.GetLogger().Errorf("recheck merge: save source run %s: %v", origID, err)
-		return
-	}
-	log.GetLogger().Infof("recheck merge: %d point(s) of run %s updated in place from run %s", merged, origID, recheckRunID)
 }
 
 // ctxScaleJSON serializes a corrected re-measurement scale map for storage;

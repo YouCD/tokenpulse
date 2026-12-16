@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"path/filepath"
@@ -236,13 +237,20 @@ func (s *Server) handlePointRevisions(c *gin.Context) {
 // refusing absolute paths and anything that escapes the root. The column is
 // written by this server, but a poisoned or hand-edited DB must not become a
 // file-read primitive.
+// errInvalidArtifactPath / errArtifactPathEscape are the static sentinels for
+// safeArtifactPath rejections (the offending path travels as wrapped context).
+var (
+	errInvalidArtifactPath = errors.New("invalid artifact path")
+	errArtifactPathEscape  = errors.New("artifact path escapes the data directory")
+)
+
 func safeArtifactPath(root, rel string) (string, error) {
 	if rel == "" || filepath.IsAbs(rel) {
-		return "", fmt.Errorf("invalid artifact path %q", rel)
+		return "", fmt.Errorf("%w: %q", errInvalidArtifactPath, rel)
 	}
 	p := filepath.Join(root, filepath.Clean(rel))
 	if !strings.HasPrefix(p, filepath.Clean(root)+string(filepath.Separator)) {
-		return "", fmt.Errorf("artifact path %q escapes the data directory", rel)
+		return "", fmt.Errorf("%w: %q", errArtifactPathEscape, rel)
 	}
 	return p, nil
 }

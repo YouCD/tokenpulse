@@ -58,7 +58,8 @@ func persistTestParams() RequestParams {
 // agree), and the response record carries the full assembled text.
 func TestOnePersistsPayloadAndResponseArtifacts(t *testing.T) {
 	var wire []byte
-	srv := sseGateway(t, &wire, 200,
+	srv := sseGateway(
+		t, &wire, 200,
 		`{"choices":[{"delta":{"content":"Hello"},"index":0}]}`,
 		`{"choices":[{"delta":{"content":" world"},"index":0}]}`,
 		`{"choices":[{"delta":{},"finish_reason":"stop","index":0}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}`,
@@ -113,7 +114,9 @@ func TestOnePersistsPayloadAndResponseArtifacts(t *testing.T) {
 	if rec.FinishReason != "stop" {
 		t.Errorf("finish_reason = %q, want stop", rec.FinishReason)
 	}
-	if rec.Usage == nil || rec.Usage["completion_tokens"].(float64) != 5 {
+	if rec.Usage == nil {
+		t.Errorf("usage = %v", rec.Usage)
+	} else if ct, ok := rec.Usage["completion_tokens"].(float64); !ok || ct != 5 {
 		t.Errorf("usage = %v", rec.Usage)
 	}
 
@@ -135,7 +138,8 @@ func TestOnePersistsPayloadAndResponseArtifacts(t *testing.T) {
 // produce both artifacts: that is exactly when forensics are needed.
 func TestOnePersistsArtifactsForEmptyStream(t *testing.T) {
 	var wire []byte
-	srv := sseGateway(t, &wire, 200,
+	srv := sseGateway(
+		t, &wire, 200,
 		`{"choices":[{"delta":{},"finish_reason":"stop","index":0}],"usage":{"prompt_tokens":130870,"completion_tokens":1,"total_tokens":130871}}`,
 	)
 	defer srv.Close()
@@ -198,7 +202,8 @@ func TestOnePersistsArtifactsForHTTPError(t *testing.T) {
 // SetArtifactStore), nothing is written and the references stay empty.
 func TestOneNoArtifactsWhenDisabled(t *testing.T) {
 	var wire []byte
-	srv := sseGateway(t, &wire, 200,
+	srv := sseGateway(
+		t, &wire, 200,
 		`{"choices":[{"delta":{"content":"ok"},"index":0,"finish_reason":"stop"}]}`,
 	)
 	defer srv.Close()

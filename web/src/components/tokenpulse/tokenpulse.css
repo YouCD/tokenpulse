@@ -1182,7 +1182,6 @@ bold label */
   border-bottom: 1px solid var(--line2);
 }
 
-
 .live-table .el-table__body-wrapper td,
 .detail-table .el-table__body-wrapper td,
 .err-table .el-table__body-wrapper td,
@@ -1236,7 +1235,10 @@ bold label */
 }
 /* --striped is translucent (rgba …, 0.4); layer it over the opaque row
    background so the pinned cell composites to exactly the row color. */
-.el-table.live-table .el-table__body-wrapper tr.el-table__row--striped td.el-table-fixed-column--left {
+.el-table.live-table
+  .el-table__body-wrapper
+  tr.el-table__row--striped
+  td.el-table-fixed-column--left {
   background: linear-gradient(var(--striped), var(--striped)), var(--el-fill-color-blank);
 }
 
@@ -2899,4 +2901,3 @@ table.pivot tr.avg td {
   line-height: 16px;
   cursor: default;
 }
-

@@ -206,7 +206,7 @@ func DeleteRunCascade(runID string) error {
 			if len(kept) != len(ids) {
 				b, err := json.Marshal(kept)
 				if err != nil {
-					return err
+					return fmt.Errorf("marshal run_ids for group %s: %w", groups[i].ID, err)
 				}
 				if err := tx.Model(&RunGroup{}).Where("id = ?", groups[i].ID).Update("run_ids", string(b)).Error; err != nil {
 					return err

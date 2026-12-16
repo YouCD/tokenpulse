@@ -13,20 +13,20 @@ import "testing"
 func TestAlignEchoRegionParagraphBreakRuneSafe(t *testing.T) {
 	const region = 1000
 	const nl = rune(10)
-	var fr []rune
+	fr := make([]rune, 0, 3002+region-102)
 	// 2000 CJK runes (3 bytes each in UTF-8) before the window make byte and
 	// rune offsets diverge by 4000, so a byte-indexed window lands elsewhere.
-	for i := 0; i < 2000; i++ {
+	for range 2000 {
 		fr = append(fr, rune(0x5B57))
 	}
-	for i := 0; i < 1000; i++ {
+	for range 1000 {
 		fr = append(fr, 'a')
 	}
 	// Paragraph break at a known rune index, inside [target, target+0.4*region).
 	breakIdx := len(fr)
 	fr = append(fr, nl, nl)
 	// Tail sized so target = len-region lands 100 runes before breakIdx.
-	for i := 0; i < region-102; i++ {
+	for range region - 102 {
 		fr = append(fr, 'b')
 	}
 	filler := string(fr)

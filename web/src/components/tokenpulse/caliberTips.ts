@@ -17,8 +17,7 @@ export function preCaliberTip(row: BenchRow): string {
 
 /** Decode 净速格悬浮：校正说明 + 毛值对照。 */
 export function decNetTip(row: BenchRow): string {
-  const base =
-    '净口径：completion tokens ÷ 空窗校正窗口（>1s 空窗逐段封顶，剔除传输/调度停滞拖尾）'
+  const base = '净口径：completion tokens ÷ 空窗校正窗口（>1s 空窗逐段封顶，剔除传输/调度停滞拖尾）'
   if (!row.decTpsAdj) return `${base}；旧存档无净口径字段，暂以均口径回退`
   if (row.gapCorrected) {
     return `${base}；均口径 ${formatTps(row.decTps)} tok/s（已扣最长 ${formatDuration(row.maxGapMs)} 空窗）`

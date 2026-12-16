@@ -138,48 +138,25 @@ func (s *Server) startRun(cfg bench.MatrixConfig) string {
 // saveRunToDatabase saves a completed run to the database
 func (s *Server) saveRunToDatabase(runID string, cfg bench.MatrixConfig, results *bench.MatrixResult) {
 	// Convert config to JSON strings
-	modelsJSON, err := json.Marshal(cfg.Models)
-	if err != nil {
-		log.GetLogger().Errorf("Failed to marshal models for run %s: %v", runID, err)
+	modelsJSON, ok := marshalRunField(runID, "models", cfg.Models)
+	if !ok {
 		return
 	}
-	scenariosJSON, err := json.Marshal(cfg.Scenarios)
-	if err != nil {
-		log.GetLogger().Errorf("Failed to marshal scenarios for run %s: %v", runID, err)
+	scenariosJSON, ok := marshalRunField(runID, "scenarios", cfg.Scenarios)
+	if !ok {
 		return
 	}
-	contextsJSON, err := json.Marshal(cfg.Contexts)
-	if err != nil {
-		log.GetLogger().Errorf("Failed to marshal contexts for run %s: %v", runID, err)
+	contextsJSON, ok := marshalRunField(runID, "contexts", cfg.Contexts)
+	if !ok {
 		return
 	}
-	concurrenciesJSON, err := json.Marshal(cfg.Concurrencies)
-	if err != nil {
-		log.GetLogger().Errorf("Failed to marshal concurrencies for run %s: %v", runID, err)
+	concurrenciesJSON, ok := marshalRunField(runID, "concurrencies", cfg.Concurrencies)
+	if !ok {
 		return
 	}
 
 	// Calculate metrics
-	var totalDecode, totalPrefill, totalTTFT float64
-	var pointCount int
-	allOK := true
-
-	for _, point := range results.Points {
-		if point.AllOK {
-			totalDecode += point.DecodeTokS
-			totalPrefill += point.PrefillTokS
-			totalTTFT += point.TTFTS
-			pointCount++
-		} else {
-			allOK = false
-		}
-	}
-
-	if pointCount > 0 {
-		totalDecode /= float64(pointCount)
-		totalPrefill /= float64(pointCount)
-		totalTTFT /= float64(pointCount)
-	}
+	totalDecode, totalPrefill, totalTTFT, pointCount, allOK := summarizeRunPoints(results)
 
 	// Run-level summary. Logged before persistence so a database failure cannot
 	// swallow the measurement results — the numbers are the point of the run, the
@@ -219,10 +196,10 @@ func (s *Server) saveRunToDatabase(runID string, cfg bench.MatrixConfig, results
 
 	run.BaseURL = cfg.GatewayURL
 	run.APIKey = "" // Redacted
-	run.Models = string(modelsJSON)
-	run.Scenarios = string(scenariosJSON)
-	run.Contexts = string(contextsJSON)
-	run.Concurrencies = string(concurrenciesJSON)
+	run.Models = modelsJSON
+	run.Scenarios = scenariosJSON
+	run.Contexts = contextsJSON
+	run.Concurrencies = concurrenciesJSON
 	run.Repeats = cfg.Repeats
 	run.MaxTokens = cfg.MaxTokens
 	run.Temperature = cfg.Temperature
@@ -248,7 +225,47 @@ func (s *Server) saveRunToDatabase(runID string, cfg bench.MatrixConfig, results
 		return
 	}
 
-	// Save points
+	reqCount := s.persistRunPoints(runID, results)
+
+	log.GetLogger().Infof("run %s persisted: %d point(s), %d request(s)", runID, len(results.Points), reqCount)
+}
+
+// marshalRunField marshals one config field for storage; the bool reports
+// success (the failure is already logged).
+func marshalRunField(runID, field string, v any) (string, bool) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		log.GetLogger().Errorf("Failed to marshal %s for run %s: %v", field, runID, err)
+		return "", false
+	}
+	return string(b), true
+}
+
+// summarizeRunPoints averages the decode/prefill/TTFT figures over the run's
+// OK points and reports the OK count plus the run-wide AllOK flag.
+func summarizeRunPoints(results *bench.MatrixResult) (avgDecode, avgPrefill, avgTTFT float64, pointCount int, allOK bool) {
+	allOK = true
+	for _, point := range results.Points {
+		if point.AllOK {
+			avgDecode += point.DecodeTokS
+			avgPrefill += point.PrefillTokS
+			avgTTFT += point.TTFTS
+			pointCount++
+		} else {
+			allOK = false
+		}
+	}
+	if pointCount > 0 {
+		avgDecode /= float64(pointCount)
+		avgPrefill /= float64(pointCount)
+		avgTTFT /= float64(pointCount)
+	}
+	return avgDecode, avgPrefill, avgTTFT, pointCount, allOK
+}
+
+// persistRunPoints writes the run's points and their requests, indexes the
+// forensic payload blobs they reference, and returns the request count.
+func (s *Server) persistRunPoints(runID string, results *bench.MatrixResult) int {
 	reqCount := 0
 	payloadShas := make(map[string]bool) // distinct forensic payload blobs to index below
 	for _, point := range results.Points {
@@ -354,5 +371,5 @@ func (s *Server) saveRunToDatabase(runID string, cfg bench.MatrixConfig, results
 		}
 	}
 
-	log.GetLogger().Infof("run %s persisted: %d point(s), %d request(s)", runID, len(results.Points), reqCount)
+	return reqCount
 }

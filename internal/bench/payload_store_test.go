@@ -118,7 +118,7 @@ func TestArtifactStoreResponseRecord(t *testing.T) {
 	if got.Content != rec.Content || got.ReasoningContent != rec.ReasoningContent || got.FinishReason != rec.FinishReason {
 		t.Errorf("record mismatch: %+v", got)
 	}
-	if got.Usage["completion_tokens"].(float64) != 1024 {
+	if ct, ok := got.Usage["completion_tokens"].(float64); !ok || ct != 1024 {
 		t.Errorf("usage lost: %v", got.Usage)
 	}
 }

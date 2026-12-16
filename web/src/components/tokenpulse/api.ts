@@ -501,7 +501,7 @@ export function ctxMarked(r: BenchRow): boolean {
       a.type === 'ctx_deviation' ||
       a.type === 'ctx_short' ||
       a.type === 'ctx_overflow' ||
-      a.type === 'ctx_retry'
+      a.type === 'ctx_retry',
   )
 }
 
@@ -516,9 +516,7 @@ export function roundCount(r: BenchRow): number {
  *  (deviation / short), which render beside the length figure in the 上下文
  *  column so the tier story reads in one place. */
 export function statusAnomalies(r: BenchRow): ApiAnomaly[] {
-  return (r.anomalies || []).filter(
-    (a) => a.type !== 'ctx_deviation' && a.type !== 'ctx_short'
-  )
+  return (r.anomalies || []).filter((a) => a.type !== 'ctx_deviation' && a.type !== 'ctx_short')
 }
 
 export function pointToRow(p: ApiPoint): BenchRow {

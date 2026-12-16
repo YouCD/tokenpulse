@@ -58,7 +58,9 @@
         <div class="dcell">
           <div class="dl">Decode 净速</div>
           <div class="dv" style="color: var(--green)">
-            {{ formatTps(request.decTpsAdj || request.decTps) }} tok/s{{ request.gapCorrected ? '*' : '' }}
+            {{ formatTps(request.decTpsAdj || request.decTps) }} tok/s{{
+              request.gapCorrected ? '*' : ''
+            }}
           </div>
         </div>
         <div class="dcell">
@@ -174,7 +176,9 @@
             </span>
           </div>
         </div>
-        <div v-else class="ar-hint">（该版本早于工件存档，文件仍可按 responses/&lt;run_id&gt;/ 约定在磁盘查找）</div>
+        <div v-else class="ar-hint">
+          （该版本早于工件存档，文件仍可按 responses/&lt;run_id&gt;/ 约定在磁盘查找）
+        </div>
       </div>
     </div>
 
@@ -214,7 +218,8 @@
         <div class="metric-item">
           <div class="metric-label" style="color: var(--magenta)">Prefill 速度</div>
           <div class="metric-desc">
-            输入吞吐：处理输入 prompt 的速度（tokens/秒）；主值为净口径（扣网络 RTT 基线，扣减封顶 TTFT 一半），RTT 基线未测得时回退毛口径
+            输入吞吐：处理输入 prompt 的速度（tokens/秒）；主值为净口径（扣网络 RTT 基线，扣减封顶
+            TTFT 一半），RTT 基线未测得时回退毛口径
           </div>
         </div>
         <div class="metric-item">
@@ -224,7 +229,9 @@
         <div class="metric-item">
           <div class="metric-label" style="color: var(--green)">Decode 净速</div>
           <div class="metric-desc">
-            空窗校正口径：completion tokens ÷ 校正窗口（相邻内容块间隔 >1s 的部分逐段封顶，剔除传输/调度停滞拖尾）；带 * 表示已发生校正，与均速不同时两者并列展示以量化停滞影响
+            空窗校正口径：completion tokens ÷ 校正窗口（相邻内容块间隔 >1s
+            的部分逐段封顶，剔除传输/调度停滞拖尾）；带 *
+            表示已发生校正，与均速不同时两者并列展示以量化停滞影响
           </div>
         </div>
         <div class="metric-item">
@@ -238,7 +245,15 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { Clock, TrendCharts, Document, Warning, InfoFilled, Download, RefreshRight } from '@element-plus/icons-vue'
+import {
+  Clock,
+  TrendCharts,
+  Document,
+  Warning,
+  InfoFilled,
+  Download,
+  RefreshRight,
+} from '@element-plus/icons-vue'
 import { formatDuration } from '../format'
 import type { BenchRow as Row, ApiRequestResult } from '../api'
 
@@ -341,7 +356,7 @@ watch(
       })
       const resp = await fetch(`/api/runs/${encodeURIComponent(runId)}/point-revisions?${q}`)
       if (!resp.ok) return
-      const data = await resp.json() as { revisions?: RevisionEntry[] }
+      const data = (await resp.json()) as { revisions?: RevisionEntry[] }
       if (props.request !== req || props.runId !== runId) return // stale fetch
       revisions.value = data.revisions || []
     } catch {

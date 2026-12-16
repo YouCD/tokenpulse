@@ -158,7 +158,7 @@ func TestRecheckLoopConvergesOnDegenerateLedger(t *testing.T) {
 	resp := func(chars float64) float64 { return chars / 3.6 }
 	hist := [][2]float64{{436854, 122263}, {436854, 122263}}
 	seen := map[float64]bool{}
-	for round := 0; round < 5; round++ {
+	for round := range 5 {
 		c, ok := TierChars(hist, target)
 		if !ok {
 			t.Fatalf("round %d: no prediction", round)
@@ -189,7 +189,7 @@ func TestRecheckLoopConvergesWithPlateau(t *testing.T) {
 	}
 	hist := [][2]float64{{436854, 122263}, {436860, 122268}}
 	seen := map[float64]bool{}
-	for round := 0; round < 8; round++ {
+	for round := range 8 {
 		c, ok := TierChars(hist, target)
 		if !ok {
 			t.Fatalf("round %d: no prediction", round)

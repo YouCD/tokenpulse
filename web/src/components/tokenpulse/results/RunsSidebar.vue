@@ -11,10 +11,7 @@
         <!-- Fold/expand toggle, same treatment as the bench config rail (see
              .results-grid.side-collapsed): folded, the column becomes a 46px
              strip so the detail panels get the full width. -->
-        <el-tooltip
-          :content="props.collapsed ? '展开数据组' : '折叠数据组'"
-          placement="top"
-        >
+        <el-tooltip :content="props.collapsed ? '展开数据组' : '折叠数据组'" placement="top">
           <el-button class="cfg-collapse-btn" size="small" @click="emit('toggle-collapse')">
             <el-icon><component :is="props.collapsed ? ArrowRight : ArrowLeft" /></el-icon>
           </el-button>
@@ -37,12 +34,7 @@
             <el-icon><Search /></el-icon>
           </template>
         </el-input>
-        <el-select
-          v-model="props.ui.sort"
-          size="small"
-          class="tb-sort"
-          placeholder="排序方式"
-        >
+        <el-select v-model="props.ui.sort" size="small" class="tb-sort" placeholder="排序方式">
           <el-option label="最新优先" value="newest" />
           <el-option label="Decode 最高" value="dec" />
           <el-option label="TTFT 最低" value="ttft" />
@@ -97,9 +89,7 @@
               <el-dropdown-item v-for="g in store.groups" :key="g.id" :command="g.id">
                 {{ g.name }}
               </el-dropdown-item>
-              <el-dropdown-item v-if="!store.groups.length" disabled>
-                暂无分组
-              </el-dropdown-item>
+              <el-dropdown-item v-if="!store.groups.length" disabled> 暂无分组 </el-dropdown-item>
               <el-dropdown-item command="__new" divided> 新建分组… </el-dropdown-item>
             </el-dropdown-menu>
           </template>
@@ -214,7 +204,9 @@
                 >
                   <span class="rc2-stat">
                     <span style="color: var(--magenta)">
-                      <b>{{ getRunAvg(run)?.pfillTps ? formatTps(getRunAvg(run)!.pfillTps) : '—' }}</b>
+                      <b>{{
+                        getRunAvg(run)?.pfillTps ? formatTps(getRunAvg(run)!.pfillTps) : '—'
+                      }}</b>
                       t/s
                     </span>
                   </span>
@@ -256,11 +248,13 @@
                 :content="`${m.key}: ${m.value}`"
                 placement="top"
               >
-                <el-tag size="small" type="success">
-                  {{ m.key }}:{{ m.value }}
-                </el-tag>
+                <el-tag size="small" type="success"> {{ m.key }}:{{ m.value }} </el-tag>
               </el-tooltip>
-              <el-tooltip v-if="metaChipsOf(run).rest" :content="metaChipsOf(run).restText" placement="top">
+              <el-tooltip
+                v-if="metaChipsOf(run).rest"
+                :content="metaChipsOf(run).restText"
+                placement="top"
+              >
                 <el-tag size="small" type="success">+{{ metaChipsOf(run).rest }}</el-tag>
               </el-tooltip>
             </div>
@@ -289,9 +283,7 @@
       <div v-for="g in store.groups" :key="g.id" class="gm-row">
         <template v-if="editingGroupId === g.id">
           <el-input v-model="editingName" size="small" @keyup.enter="saveRename(g.id)" />
-          <el-button size="small" type="primary" text @click="saveRename(g.id)">
-            保存
-          </el-button>
+          <el-button size="small" type="primary" text @click="saveRename(g.id)"> 保存 </el-button>
           <el-button size="small" text @click="editingGroupId = null"> 取消 </el-button>
         </template>
         <template v-else>

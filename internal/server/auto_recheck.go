@@ -23,9 +23,11 @@ import (
 // backstop. Re-measure runs carry RecheckOf, so they never spawn their own
 // chain (no recursion).
 
-const autoRecheckMaxPasses = 12
-const autoRecheckSettleTimeout = 30 * time.Minute
-const autoRecheckMergeGrace = 500 * time.Millisecond
+const (
+	autoRecheckMaxPasses     = 12
+	autoRecheckSettleTimeout = 30 * time.Minute
+	autoRecheckMergeGrace    = 500 * time.Millisecond
+)
 
 // Poll cadence while waiting for a run to settle. Kept at 1s: the waiter only
 // needs to notice the running→finished transition, and a 0.5s poll turns every

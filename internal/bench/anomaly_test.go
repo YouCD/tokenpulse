@@ -329,10 +329,10 @@ func TestCheckCtxDeviation(t *testing.T) {
 
 func TestCheckCtxShort(t *testing.T) {
 	ad := NewAnomalyDetector()
-	reqs := func(n int, pt int, real bool) []*RequestResult {
+	reqs := func(n int, pt int, usageReal bool) []*RequestResult {
 		out := make([]*RequestResult, n)
 		for i := range out {
-			out[i] = &RequestResult{PromptTokens: pt, UsageReal: real}
+			out[i] = &RequestResult{PromptTokens: pt, UsageReal: usageReal}
 		}
 		return out
 	}

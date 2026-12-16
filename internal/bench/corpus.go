@@ -63,17 +63,15 @@ func loadCorpusFS(fsys fs.FS, root, scenario string, maxBytes int) []string {
 		return nil
 	}
 	base := root
-	dir := path.Join(root, scenario)
-	if fi, err := fs.Stat(fsys, dir); err != nil || !fi.IsDir() {
-		dir = base
-	} else {
-		base = dir
+	scenarioDir := path.Join(root, scenario)
+	if fi, err := fs.Stat(fsys, scenarioDir); err == nil && fi.IsDir() {
+		base = scenarioDir
 	}
 
 	var files []string
 	_ = fs.WalkDir(fsys, base, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
-			return nil
+			return nil //nolint:nilerr // per-entry walk errors are skipped on purpose: the walk continues with the remaining entries
 		}
 		if d.IsDir() {
 			// The walk root's own name can be "." (os.DirFS); only skip
@@ -155,13 +153,13 @@ func prepareDocs(scenario string, entries []corpusEntry) []string {
 	case "creative":
 		var blocks []string
 		for _, e := range entries {
-			for _, line := range strings.Split(e.text, "\n") {
+			for line := range strings.SplitSeq(e.text, "\n") {
 				if t := strings.TrimSpace(line); utf8.RuneCountInString(t) >= 40 {
 					blocks = append(blocks, t)
 				}
 			}
 		}
-		rng := rand.New(rand.NewSource(corpusShuffleSeed))
+		rng := rand.New(rand.NewSource(corpusShuffleSeed)) //nolint:gosec // G404: deterministic seeded shuffle — reproducible corpus order, not a security boundary
 		rng.Shuffle(len(blocks), func(i, j int) {
 			blocks[i], blocks[j] = blocks[j], blocks[i]
 		})
@@ -183,7 +181,7 @@ func prepareDocs(scenario string, entries []corpusEntry) []string {
 		for _, d := range dirs {
 			blocks = append(blocks, byDir[d])
 		}
-		rng := rand.New(rand.NewSource(corpusShuffleSeed))
+		rng := rand.New(rand.NewSource(corpusShuffleSeed)) //nolint:gosec // G404: deterministic seeded shuffle — reproducible corpus order, not a security boundary
 		rng.Shuffle(len(blocks), func(i, j int) {
 			blocks[i], blocks[j] = blocks[j], blocks[i]
 		})

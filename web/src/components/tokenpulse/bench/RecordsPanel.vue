@@ -73,7 +73,6 @@
         @recheck-tier="(p) => $emit('recheck-tier', p)"
         @row-click="(r) => handleRowClick(r)"
       />
-
     </div>
 
     <div v-if="!recordsRun" class="empty">
@@ -159,7 +158,7 @@ const recheckingTiers = computed<Set<string> | null>(() => {
   if (!props.live.recheckSrc || !props.live.active) return null
   const run = props.live.run
   if (!run) return new Set<string>()
-  const scens = ((run.config?.scenarios?.length ? run.config.scenarios : ['']) as string[])
+  const scens = (run.config?.scenarios?.length ? run.config.scenarios : ['']) as string[]
   const lens = (run.config?.lengths || []) as number[]
   const s = new Set<string>()
   for (const sc of scens) for (const l of lens) s.add(`${sc}:${l}`)
@@ -210,7 +209,10 @@ const recordTables = computed(() => {
  *  Single-scenario runs carry scenario='' on the table, so fall back to the
  *  rows' own scenario label. Pure view over rows that already carry the
  *  backend's per-request timestamps. */
-function spanFor(table: { scenario: string; rows: Row[] }): { scenario: string; start: number; end: number } | null {
+function spanFor(table: {
+  scenario: string
+  rows: Row[]
+}): { scenario: string; start: number; end: number } | null {
   const scen = table.scenario || table.rows[0]?.scenario || ''
   if (!scen) return null
   let start = 0

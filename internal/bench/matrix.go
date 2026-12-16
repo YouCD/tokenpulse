@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
+	"slices"
 	"sync"
 	"time"
 
@@ -171,7 +171,7 @@ func NewMatrixRunner(cfg MatrixConfig, eventCh chan<- any, runID string) *Matrix
 	// Clone first: sort.Slice mutates the shared backing array, which would
 	// silently reorder the caller's slice (and whatever it persists) too.
 	cfg.Contexts = append([]int(nil), cfg.Contexts...)
-	sort.Slice(cfg.Contexts, func(i, j int) bool { return cfg.Contexts[i] < cfg.Contexts[j] })
+	slices.Sort(cfg.Contexts)
 
 	client := NewBenchmarkClient(
 		cfg.GatewayURL,

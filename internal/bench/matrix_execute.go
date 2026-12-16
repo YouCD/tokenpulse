@@ -103,32 +103,10 @@ runMatrix:
 				break runMatrix
 			}
 
-			for _, ctxTier := range mr.cfg.Contexts {
-				if mr.checkStop() {
-					break runMatrix
-				}
-
-				for _, conc := range mr.cfg.Concurrencies {
-					if mr.checkStop() {
-						break runMatrix
-					}
-
-					// Run a single point with repetitions. The density ledger is
-					// frozen across the repeats (LLM-SPEED): rep>0 rewinds to the
-					// pre-point snapshot so every repeat constructs byte-identical
-					// prompts; the loop leaves the last repeat's observation in
-					// place, which advances the next tier's construction.
-					snap := mr.calibSnapshot(scenario)
-					for rep := range mr.cfg.Repeats {
-						if rep > 0 {
-							mr.calibRestore(scenario, snap)
-						}
-						seq++
-						if mr.runAndRecordPoint(ctx, &breaker, model, scenario, ctxTier, conc, rep, seq, total) {
-							break runMatrix
-						}
-					}
-				}
+			var stop bool
+			stop, seq = mr.iterateCtxConc(ctx, &breaker, model, scenario, seq, total)
+			if stop {
+				break runMatrix
 			}
 		}
 	}
@@ -138,6 +116,41 @@ runMatrix:
 	// another boundary check — without this the stopped flag never sets, the
 	// 'stopped' SSE event never fires, and the run persists as 'completed'.
 	mr.checkStop()
+}
+
+// iterateCtxConc walks the context × concurrency nesting for one scenario,
+// running every point (with its repetitions). It returns the updated progress
+// counter and reports whether the breaker tripped (the caller must then unwind
+// the outer loops).
+func (mr *MatrixRunner) iterateCtxConc(ctx context.Context, breaker *fatalBreaker, model, scenario string, seq, total int) (bool, int) {
+	for _, ctxTier := range mr.cfg.Contexts {
+		if mr.checkStop() {
+			return true, seq
+		}
+
+		for _, conc := range mr.cfg.Concurrencies {
+			if mr.checkStop() {
+				return true, seq
+			}
+
+			// Run a single point with repetitions. The density ledger is
+			// frozen across the repeats (LLM-SPEED): rep>0 rewinds to the
+			// pre-point snapshot so every repeat constructs byte-identical
+			// prompts; the loop leaves the last repeat's observation in
+			// place, which advances the next tier's construction.
+			snap := mr.calibSnapshot(scenario)
+			for rep := range mr.cfg.Repeats {
+				if rep > 0 {
+					mr.calibRestore(scenario, snap)
+				}
+				seq++
+				if mr.runAndRecordPoint(ctx, breaker, model, scenario, ctxTier, conc, rep, seq, total) {
+					return true, seq
+				}
+			}
+		}
+	}
+	return false, seq
 }
 
 // runAndRecordPoint executes one point, logs its outcome, appends it to the
@@ -155,7 +168,7 @@ func (mr *MatrixRunner) runAndRecordPoint(
 	// the cap is known, plan the point against it — exact fit, edge trim, or
 	// skip the tier when even a zero-input point cannot fit.
 	if mr.maxCtx > 0 {
-		if mode, eff, _ := planCtxEdge(ctxTier, mr.cfg.MaxTokens, mr.maxCtx); mode != "ok" {
+		if mode, eff := planCtxEdge(ctxTier, mr.cfg.MaxTokens, mr.maxCtx); mode != "ok" {
 			if mode == "skip" {
 				log.GetLogger().Warnf("run %s: [%d/%d] point skipped %s — exceeds deployment cap %d tok",
 					mr.results.RunID, seq, total, pointLabel(model, scenario, ctxTier, conc, rep), mr.maxCtx)
@@ -170,10 +183,10 @@ func (mr *MatrixRunner) runAndRecordPoint(
 	// Reactive cap detection: a context-length 400 reveals max_model_len
 	// mid-run; re-plan the same point once against the discovered cap.
 	if !point.AllOK {
-		if cap := parseMaxCtx(pointErrors(point)); cap > 0 {
-			mr.maxCtx = cap
-			log.GetLogger().Infof("run %s: deployment cap detected as %d tok", mr.results.RunID, cap)
-			if mode, eff, _ := planCtxEdge(ctxTier, mr.cfg.MaxTokens, cap); mode == "edge" {
+		if detectedCap := parseMaxCtx(pointErrors(point)); detectedCap > 0 {
+			mr.maxCtx = detectedCap
+			log.GetLogger().Infof("run %s: deployment cap detected as %d tok", mr.results.RunID, detectedCap)
+			if mode, eff := planCtxEdge(ctxTier, mr.cfg.MaxTokens, detectedCap); mode == "edge" {
 				point = mr.runPoint(ctx, model, scenario, eff, conc, rep)
 			}
 		}

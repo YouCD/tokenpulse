@@ -51,7 +51,7 @@ func TestLoadCorpusSkipsNoise(t *testing.T) {
 func TestLoadCorpusScenarioSubdir(t *testing.T) {
 	dir := t.TempDir()
 	sub := filepath.Join(dir, "code")
-	if err := os.MkdirAll(sub, 0o755); err != nil {
+	if err := os.MkdirAll(sub, 0o750); err != nil {
 		t.Fatal(err)
 	}
 	// code pools drop files <2000 runes: this one qualifies.

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -45,7 +46,7 @@ func seedRequestArtifacts(t *testing.T, server *Server, runID string) {
 
 func getArtifact(t *testing.T, server *Server, path string) *httptest.ResponseRecorder {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodGet, path, nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, path, nil)
 	w := httptest.NewRecorder()
 	server.router.ServeHTTP(w, req)
 	return w
@@ -234,7 +235,7 @@ func TestPointRevisionArtifactServing(t *testing.T) {
 	if w.Header().Get("X-Payload-Sha256") != oldSha {
 		t.Errorf("old payload sha = %q, want %q", w.Header().Get("X-Payload-Sha256"), oldSha)
 	}
-	if !strings.Contains(string(w.Body.Bytes()), "old") {
+	if !strings.Contains(w.Body.String(), "old") {
 		t.Errorf("old payload body = %s", w.Body.String())
 	}
 	w = getArtifact(t, server, artBase)

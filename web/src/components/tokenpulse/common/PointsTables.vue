@@ -85,7 +85,9 @@
             >
               <!-- 单根元素：el-tooltip 的触发器经 ElOnlyChild 只保留一个元素子节点，
                    点+文本两个根节点会把文本丢掉（截图事故） -->
-              <span class="th-head"><span class="th-dot" style="background: var(--magenta)"></span>速度(tok/s)</span>
+              <span class="th-head"
+                ><span class="th-dot" style="background: var(--magenta)"></span>速度(tok/s)</span
+              >
             </el-tooltip>
           </template>
           <template #default="{ row }">
@@ -93,7 +95,8 @@
               v-if="row.ok"
               style="color: var(--magenta); cursor: help"
               :title="preCaliberTip(row)"
-            >{{ formatTps(row.pfillNetTps || row.pfillTps) }}</span>
+              >{{ formatTps(row.pfillNetTps || row.pfillTps) }}</span
+            >
             <span v-else class="faint">—</span>
           </template>
         </el-table-column>
@@ -103,7 +106,9 @@
               placement="top"
               content="未缓存 prefill：扣除网关上报的缓存命中后的净口径 prefill 速率；网关未上报缓存信息时显示 —"
             >
-              <span class="th-head"><span class="th-dot" style="background: var(--cyan)"></span>未缓存(tok/s)</span>
+              <span class="th-head"
+                ><span class="th-dot" style="background: var(--cyan)"></span>未缓存(tok/s)</span
+              >
             </el-tooltip>
           </template>
           <template #default="{ row }">
@@ -111,7 +116,8 @@
               v-if="row.pfillUncachedTps"
               style="color: var(--cyan); cursor: help"
               :title="`网关上报缓存命中 ${row.cacheHit || 0} tok`"
-            >{{ formatTps(row.pfillUncachedTps) }}</span>
+              >{{ formatTps(row.pfillUncachedTps) }}</span
+            >
             <span v-else class="faint">—</span>
           </template>
         </el-table-column>
@@ -123,15 +129,15 @@
               placement="top"
               content="净口径：completion tokens ÷ 空窗校正窗口（相邻内容块间隔 >1s 的部分逐段封顶，剔除传输/调度停滞拖尾）；发生校正时带 * 标，毛值见悬浮"
             >
-              <span class="th-head"><span class="th-dot" style="background: var(--green)"></span>净速(tok/s)</span>
+              <span class="th-head"
+                ><span class="th-dot" style="background: var(--green)"></span>净速(tok/s)</span
+              >
             </el-tooltip>
           </template>
           <template #default="{ row }">
-            <span
-              v-if="row.ok"
-              style="color: var(--green); cursor: help"
-              :title="decNetTip(row)"
-            >{{ formatTps(row.decTpsAdj || row.decTps) }}{{ row.gapCorrected ? '*' : '' }}</span>
+            <span v-if="row.ok" style="color: var(--green); cursor: help" :title="decNetTip(row)"
+              >{{ formatTps(row.decTpsAdj || row.decTps) }}{{ row.gapCorrected ? '*' : '' }}</span
+            >
             <span v-else class="faint">—</span>
           </template>
         </el-table-column>
@@ -141,7 +147,9 @@
               placement="top"
               content="均口径：Σ输出 tokens ÷ Σ各请求 decode 窗口（末 token − 首 token），窗口含网络传输/调度停滞（原始口径）"
             >
-              <span class="th-head"><span class="th-dot" style="background: var(--green)"></span>均速(tok/s)</span>
+              <span class="th-head"
+                ><span class="th-dot" style="background: var(--green)"></span>均速(tok/s)</span
+              >
             </el-tooltip>
           </template>
           <template #default="{ row }">
@@ -151,7 +159,10 @@
         </el-table-column>
         <el-table-column min-width="80" align="center">
           <template #header>
-            <el-tooltip placement="top" content="Decode 净耗时 = 输出 tokens ÷ Decode 净速（校正窗口）">
+            <el-tooltip
+              placement="top"
+              content="Decode 净耗时 = 输出 tokens ÷ Decode 净速（校正窗口）"
+            >
               净耗时(s)
             </el-tooltip>
           </template>
@@ -194,11 +205,7 @@
             <!-- 截断可见化：服务端在 max_tokens 处停止（finish_reason=length）。
                  它不是测量错误——不进异常管线、不作为重测目标（重测同样会被截
                  断），但这一档的读数撞到了预算上限，必须让用户看见。 -->
-            <el-tooltip
-              v-if="row.finish_reason === 'length'"
-              placement="top"
-              :show-after="120"
-            >
+            <el-tooltip v-if="row.finish_reason === 'length'" placement="top" :show-after="120">
               <template #content>
                 <div style="max-width: 280px; line-height: 1.5">
                   <b>输出被截断</b>
@@ -229,7 +236,9 @@
               <el-button
                 size="small"
                 class="recheck-btn"
-                @click.stop="emit('recheck-tier', { run_id: runId, scenario: row.scenario, ctx: row.len })"
+                @click.stop="
+                  emit('recheck-tier', { run_id: runId, scenario: row.scenario, ctx: row.len })
+                "
               >
                 <el-icon><RefreshRight /></el-icon>
               </el-button>
@@ -278,7 +287,12 @@
           </template>
         </el-table-column>
         <el-table-column prop="err" label="错误信息" align="center" />
-        <el-table-column v-if="recheckEnabled || recheckingTiers" label="" width="52" align="center">
+        <el-table-column
+          v-if="recheckEnabled || recheckingTiers"
+          label=""
+          width="52"
+          align="center"
+        >
           <template #default="{ row }">
             <el-tooltip
               v-if="recheckingTiers && recheckingTiers.has(tierKey(row))"
@@ -297,7 +311,9 @@
               <el-button
                 size="small"
                 class="recheck-btn"
-                @click.stop="emit('recheck-tier', { run_id: runId, scenario: row.scenario, ctx: row.len })"
+                @click.stop="
+                  emit('recheck-tier', { run_id: runId, scenario: row.scenario, ctx: row.len })
+                "
               >
                 <el-icon><RefreshRight /></el-icon>
               </el-button>
@@ -315,13 +331,7 @@
 // 调用方只负责外围（卡片头、图表、场景切换、length tab）与数据来源。
 import { RefreshRight, Warning } from '@element-plus/icons-vue'
 import AnomalyTags from './AnomalyTags.vue'
-import {
-  formatDuration,
-  formatInt,
-  formatLength,
-  formatTps,
-  scenarioShort,
-} from '../format'
+import { formatDuration, formatInt, formatLength, formatTps, scenarioShort } from '../format'
 import { calibTip, decNetTip, preCaliberTip, stallTip } from '../caliberTips'
 import {
   ctxDevAnomaly,

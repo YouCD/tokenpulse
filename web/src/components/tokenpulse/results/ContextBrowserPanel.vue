@@ -119,9 +119,7 @@ defineEmits<{
 
 // Re-measure entries open only once the run is over (README 宗旨 #3):
 // mid-run rows are half-known and the ledger is still learning.
-const recheckEnabled = computed(() =>
-  !['pending', 'running'].includes(String(props.run.status)),
-)
+const recheckEnabled = computed(() => !['pending', 'running'].includes(String(props.run.status)))
 
 const decodeChart = ref<HTMLElement>()
 const ttftChart = ref<HTMLElement>()
@@ -154,10 +152,11 @@ const runScenarios = computed(() => {
 // opening on the blended 全部 view. Falls back to the first measured
 // scenario when a run has no code data, and to '' for single-scenario runs.
 function defaultScenarioFilter(run: Run | undefined): string {
-  const scens =
-    run?.config?.scenarios?.length
-      ? run.config.scenarios
-      : ([...new Set(((run?.rows || []) as Row[]).map((r) => r.scenario).filter(Boolean))] as string[])
+  const scens = run?.config?.scenarios?.length
+    ? run.config.scenarios
+    : ([
+        ...new Set(((run?.rows || []) as Row[]).map((r) => r.scenario).filter(Boolean)),
+      ] as string[])
   if (scens.length <= 1) return ''
   return scens.includes('code') ? 'code' : scens[0]
 }
@@ -232,8 +231,7 @@ const sharing = ref(false)
 
 function shareFileName(): string {
   const sc = scenarioFilter.value ? scenarioShort(scenarioFilter.value) : '全部'
-  const tab =
-    props.ui.lengthTab === 'avg' ? '综合平均' : formatLength(Number(props.ui.lengthTab))
+  const tab = props.ui.lengthTab === 'avg' ? '综合平均' : formatLength(Number(props.ui.lengthTab))
   const name = (props.run?.name || 'run').replace(/\s+/g, '-')
   return `tokenpulse-${name}-${sc}-${tab}.png`
 }
@@ -288,9 +286,7 @@ async function sharePanel() {
   }
 }
 
-function getLenAverages(
-  run: Run,
-): LenAvg[] {
+function getLenAverages(run: Run): LenAvg[] {
   const out: LenAvg[] = []
 
   for (const len of run.config.lengths) {
@@ -393,7 +389,6 @@ function onThemeChange() {
 </script>
 
 <style scoped>
-
 /* Status cell: dot plus any anomaly tags, stacked (see RecordsPanel — the
    same layout so a point's anomalies read identically in both views). */
 .st-cell {

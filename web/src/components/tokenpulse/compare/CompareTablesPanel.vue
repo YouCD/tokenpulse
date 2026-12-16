@@ -24,31 +24,35 @@
           <span class="dim ph-h">绿色高亮 = 该行最优</span>
         </div>
         <div class="pivot-scroll">
-        <table class="pivot">
-          <thead>
-            <tr>
-              <th class="pv-metric">指标</th>
-              <th v-for="e in props.entries" :key="e.key" :style="{ color: e.color }">
-                <el-tooltip placement="bottom" popper-class="cmp-chip-pop" :content="tooltipOf(e)">
-                  <span class="pv-h">
-                    <span class="pv-dot" :style="{ background: e.color }"></span>{{ e.name }}
-                  </span>
-                </el-tooltip>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="d in overallTable" :key="d.key">
-              <td class="pv-label" :style="{ color: d.color }">
-                {{ d.label }} <span class="pv-unit">{{ d.unit }}</span>
-              </td>
-              <td v-for="c in d.cells" :key="c.entry.key" :class="{ best: c.best }">
-                <span class="pv-v">{{ c.text }}</span>
-                <span v-if="c.best && d.better !== 'none'" class="pv-badge">最优</span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+          <table class="pivot">
+            <thead>
+              <tr>
+                <th class="pv-metric">指标</th>
+                <th v-for="e in props.entries" :key="e.key" :style="{ color: e.color }">
+                  <el-tooltip
+                    placement="bottom"
+                    popper-class="cmp-chip-pop"
+                    :content="tooltipOf(e)"
+                  >
+                    <span class="pv-h">
+                      <span class="pv-dot" :style="{ background: e.color }"></span>{{ e.name }}
+                    </span>
+                  </el-tooltip>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="d in overallTable" :key="d.key">
+                <td class="pv-label" :style="{ color: d.color }">
+                  {{ d.label }} <span class="pv-unit">{{ d.unit }}</span>
+                </td>
+                <td v-for="c in d.cells" :key="c.entry.key" :class="{ best: c.best }">
+                  <span class="pv-v">{{ c.text }}</span>
+                  <span v-if="c.best && d.better !== 'none'" class="pv-badge">最优</span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
         </div>
       </section>
 
@@ -78,34 +82,38 @@
           </el-radio-group>
         </div>
         <div class="pivot-scroll">
-        <table class="pivot">
-          <thead>
-            <tr>
-              <th class="pv-metric">上下文</th>
-              <th v-for="e in props.entries" :key="e.key" :style="{ color: e.color }">
-                <el-tooltip placement="bottom" popper-class="cmp-chip-pop" :content="tooltipOf(e)">
-                  <span class="pv-h">
-                    <span class="pv-dot" :style="{ background: e.color }"></span>{{ e.name }}
-                  </span>
-                </el-tooltip>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr
-              v-for="row in lengthTable"
-              :key="row.len ?? 'avg'"
-              :class="{ avg: row.len == null }"
-            >
-              <td class="pv-label">
-                {{ row.len == null ? '平均' : formatLength(row.len) }}
-              </td>
-              <td v-for="c in row.cells" :key="c.entry.key" :class="{ best: c.best }">
-                <span class="pv-v">{{ c.text }}</span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+          <table class="pivot">
+            <thead>
+              <tr>
+                <th class="pv-metric">上下文</th>
+                <th v-for="e in props.entries" :key="e.key" :style="{ color: e.color }">
+                  <el-tooltip
+                    placement="bottom"
+                    popper-class="cmp-chip-pop"
+                    :content="tooltipOf(e)"
+                  >
+                    <span class="pv-h">
+                      <span class="pv-dot" :style="{ background: e.color }"></span>{{ e.name }}
+                    </span>
+                  </el-tooltip>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr
+                v-for="row in lengthTable"
+                :key="row.len ?? 'avg'"
+                :class="{ avg: row.len == null }"
+              >
+                <td class="pv-label">
+                  {{ row.len == null ? '平均' : formatLength(row.len) }}
+                </td>
+                <td v-for="c in row.cells" :key="c.entry.key" :class="{ best: c.best }">
+                  <span class="pv-v">{{ c.text }}</span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
         </div>
       </section>
     </div>

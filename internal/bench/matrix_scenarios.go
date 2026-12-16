@@ -104,9 +104,6 @@ func ValidateScenarios(ids []string) error {
 		ErrUnknownScenario, strings.Join(bad, ", "), strings.Join(ScenarioIDs(), ", "))
 }
 
-// buildMessages constructs the prompt messages for a benchmark request.
-// cpt is the chars-per-token used to size the filler: the runner passes its
-// runtime calibration once learned, else 0 selects the scenario prior.
 // ECHO_PREFILL_CHARS is the single source of truth for the echo-mode
 // assistant-prefill length (LLM-SPEED parity).
 const ECHO_PREFILL_CHARS = 160
@@ -119,6 +116,9 @@ func minInt(a, b int) int {
 	return b
 }
 
+// buildMessages constructs the prompt messages for a benchmark request.
+// cpt is the chars-per-token used to size the filler: the runner passes its
+// runtime calibration once learned, else 0 selects the scenario prior.
 func buildMessages(scenario string, targetTokens int, nonce, replyMode string, corpus []string, size cptSizing, maxTokens int, charsScale float64) ([]Message, int) {
 	sc, ok := scenarioDefs[scenario]
 	if !ok {

@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -33,13 +34,17 @@ func insertMetaRun(t *testing.T, runID, meta string) {
 	}
 }
 
-func putAnnotate(t *testing.T, server *Server, runID string, body any) *httptest.ResponseRecorder {
+// annotRunID is the fixed run the annotate round-trip tests write to; it is
+// always the same, so putAnnotate does not take it as a parameter (unparam).
+const annotRunID = "meta-annot-1"
+
+func putAnnotate(t *testing.T, server *Server, body any) *httptest.ResponseRecorder {
 	t.Helper()
 	b, err := json.Marshal(body)
 	if err != nil {
 		t.Fatalf("marshal annotate body: %v", err)
 	}
-	req := httptest.NewRequest(http.MethodPut, "/api/runs/"+runID+"/annotate", bytes.NewReader(b))
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPut, "/api/runs/"+annotRunID+"/annotate", bytes.NewReader(b))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	server.router.ServeHTTP(w, req)
@@ -48,10 +53,10 @@ func putAnnotate(t *testing.T, server *Server, runID string, body any) *httptest
 
 func TestRunMetaAnnotateRoundTrip(t *testing.T) {
 	server := setupTestServer(t)
-	insertMetaRun(t, "meta-annot-1", "")
+	insertMetaRun(t, annotRunID, "")
 
 	// 1) 写入属性
-	w := putAnnotate(t, server, "meta-annot-1", map[string]any{
+	w := putAnnotate(t, server, map[string]any{
 		"model_id": "m1",
 		"note":     "",
 		"meta":     map[string]string{"engine": "vLLM", "gpu": "A100"},
@@ -61,7 +66,7 @@ func TestRunMetaAnnotateRoundTrip(t *testing.T) {
 	}
 
 	// 2) 落库验证 + 键去首尾空白
-	run, err := database.GetRun("meta-annot-1")
+	run, err := database.GetRun(annotRunID)
 	if err != nil {
 		t.Fatalf("get run: %v", err)
 	}
@@ -71,20 +76,20 @@ func TestRunMetaAnnotateRoundTrip(t *testing.T) {
 	}
 
 	// 3) meta 字段缺失 = 不动属性（只改 note 的旧客户端路径）
-	w = putAnnotate(t, server, "meta-annot-1", map[string]any{
+	w = putAnnotate(t, server, map[string]any{
 		"model_id": "m1",
 		"note":     "hello",
 	})
 	if w.Code != http.StatusOK {
 		t.Fatalf("annotate(no meta): want 200, got %d", w.Code)
 	}
-	run, _ = database.GetRun("meta-annot-1")
+	run, _ = database.GetRun(annotRunID)
 	if got := database.ParseMetaJSON(run.Meta); got["engine"] != "vLLM" {
 		t.Fatalf("meta must survive annotate without meta field: %v", got)
 	}
 
 	// 4) 空 map = 整体替换为空（清空属性）
-	w = putAnnotate(t, server, "meta-annot-1", map[string]any{
+	w = putAnnotate(t, server, map[string]any{
 		"model_id": "m1",
 		"note":     "hello",
 		"meta":     map[string]string{},
@@ -92,13 +97,13 @@ func TestRunMetaAnnotateRoundTrip(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("annotate(empty meta): want 200, got %d", w.Code)
 	}
-	run, _ = database.GetRun("meta-annot-1")
+	run, _ = database.GetRun(annotRunID)
 	if run.Meta != "" {
 		t.Fatalf("empty meta map must clear column, got %q", run.Meta)
 	}
 
 	// 5) 非法键拒绝（引号会破坏 json_extract 路径语法）
-	w = putAnnotate(t, server, "meta-annot-1", map[string]any{
+	w = putAnnotate(t, server, map[string]any{
 		"model_id": "m1",
 		"note":     "hello",
 		"meta":     map[string]string{`bad"key`: "x"},
@@ -134,7 +139,7 @@ func TestRunMetaListFilter(t *testing.T) {
 
 	list := func(query string) []map[string]any {
 		t.Helper()
-		req := httptest.NewRequest(http.MethodGet, "/api/runs"+query, nil)
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/runs"+query, nil)
 		w := httptest.NewRecorder()
 		server.router.ServeHTTP(w, req)
 		if w.Code != http.StatusOK {
@@ -150,9 +155,11 @@ func TestRunMetaListFilter(t *testing.T) {
 	}
 
 	ids := func(runs []map[string]any) []string {
-		out := []string{}
+		out := make([]string, 0, len(runs))
 		for _, r := range runs {
-			out = append(out, r["run_id"].(string))
+			if id, ok := r["run_id"].(string); ok {
+				out = append(out, id)
+			}
 		}
 		return out
 	}
@@ -179,7 +186,7 @@ func TestRunMetaListFilter(t *testing.T) {
 		t.Fatalf("no match: want [], got %v", got)
 	}
 	// 非法键 → 400
-	req := httptest.NewRequest(http.MethodGet, `/api/runs?attr=bad"key:x`, nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, `/api/runs?attr=bad"key:x`, nil)
 	w := httptest.NewRecorder()
 	server.router.ServeHTTP(w, req)
 	if w.Code != http.StatusBadRequest {
@@ -191,7 +198,7 @@ func TestRunMetaFacets(t *testing.T) {
 	server := setupTestServer(t)
 	metaFixture(t)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/meta/facets", nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/meta/facets", nil)
 	w := httptest.NewRecorder()
 	server.router.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {

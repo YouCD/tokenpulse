@@ -221,7 +221,10 @@ async function renderCmpChart() {
           // on the left, test time on the right — so both stay scannable
           // without the middle dot gluing them together.
           const groups: Array<{ marker: string; model: string; time: string; rows: string[] }> = []
-          const byRun = new Map<string, { marker: string; model: string; time: string; rows: string[] }>()
+          const byRun = new Map<
+            string,
+            { marker: string; model: string; time: string; rows: string[] }
+          >()
           for (const p of arr) {
             const entry = nameToEntry.get(p.seriesName)
             const run = entry?.run
@@ -259,13 +262,13 @@ async function renderCmpChart() {
               .map(
                 (g) =>
                   `<div style="margin-top:6px;display:flex;justify-content:space-between;gap:18px;align-items:baseline">` +
-                    // Fixed-width model column (115px text + marker, same as
-                    // the legend) so the timestamps of runs line up vertically.
-                    `<span style="display:flex;align-items:center;gap:6px;width:135px;min-width:0">${g.marker}<b style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${g.model}</b></span>` +
-                    (g.time
-                      ? `<span style="color:#8fa3c8;font-family:var(--mono);font-size:11px;white-space:nowrap">${g.time}</span>`
-                      : '') +
-                    `</div>` +
+                  // Fixed-width model column (115px text + marker, same as
+                  // the legend) so the timestamps of runs line up vertically.
+                  `<span style="display:flex;align-items:center;gap:6px;width:135px;min-width:0">${g.marker}<b style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${g.model}</b></span>` +
+                  (g.time
+                    ? `<span style="color:#8fa3c8;font-family:var(--mono);font-size:11px;white-space:nowrap">${g.time}</span>`
+                    : '') +
+                  `</div>` +
                   g.rows
                     .map((r) => `<div style="padding-left:18px;font-family:var(--mono)">${r}</div>`)
                     .join(''),

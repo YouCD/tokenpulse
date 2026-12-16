@@ -16,7 +16,7 @@ func TestSanitizeNumericArraysBoundsKgridTable(t *testing.T) {
 	var doc strings.Builder
 	doc.WriteString("static void some_helper(void) {\n    int x = 0;\n    (void) x;\n}\n\n")
 	doc.WriteString("static const uint16_t kgrid_2bit_512[512] = {\n")
-	for i := 0; i < 512; i++ {
+	for i := range 512 {
 		fmt.Fprintf(&doc, "    %d,\n", i)
 	}
 	doc.WriteString("};\n\nstatic int use_grid(void) { return kgrid_2bit_512[0]; }\n")
@@ -85,7 +85,7 @@ func TestSanitizeNumericArraysLeavesNormalCodeAlone(t *testing.T) {
 func TestSanitizeNumericArraysHexTable(t *testing.T) {
 	var doc strings.Builder
 	doc.WriteString("static const uint8_t kvalues[300] = {\n")
-	for i := 0; i < 300; i++ {
+	for i := range 300 {
 		fmt.Fprintf(&doc, "    0x%02X,\n", i%256)
 	}
 	doc.WriteString("};\n")
@@ -169,15 +169,15 @@ func largestNumericInitializer(t *testing.T, text string) int {
 		if open < 0 {
 			return best
 		}
-		close := matchingBrace(text, open)
-		if close < 0 {
+		end := matchingBrace(text, open)
+		if end < 0 {
 			return best
 		}
-		entries := splitTopLevel(text[open+1 : close])
+		entries := splitTopLevel(text[open+1 : end])
 		if len(entries) > best && numericRatio(entries) >= sanitizeMinNumericRatio {
 			best = len(entries)
 		}
-		pos = close + 1
+		pos = end + 1
 	}
 }
 
@@ -194,13 +194,7 @@ func excerptAround(s, marker string) string {
 		}
 		return s
 	}
-	lo := i - 150
-	if lo < 0 {
-		lo = 0
-	}
-	hi := i + 150
-	if hi > len(s) {
-		hi = len(s)
-	}
+	lo := max(i-150, 0)
+	hi := min(i+150, len(s))
 	return s[lo:hi]
 }

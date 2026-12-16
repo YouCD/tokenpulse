@@ -71,7 +71,7 @@ func TestLedgerPickToleranceAndLRU(t *testing.T) {
 	}
 	// Real vocabulary change (density way off): new table; beyond the cap the
 	// least-recently-seen table is evicted.
-	for i := 0; i < DensityLedgerMaxSubtables+1; i++ {
+	for i := range DensityLedgerMaxSubtables + 1 {
 		subs, _ = ledgerPick(subs, 3.0+float64(i), "x", float64(300+i))
 	}
 	if len(subs) > DensityLedgerMaxSubtables {
@@ -234,10 +234,14 @@ func (e *errDensityStore) LoadRaw(key string) ([]DensityObs, error) {
 	return e.fakeDensityStore.LoadRaw(key)
 }
 
+// errStoreBoom is the static sentinel errDensityStore injects (err113: no
+// dynamic errors in function bodies).
+var errStoreBoom = errors.New("boom")
+
 // A store error must not be cached as an empty view (which would serve "no
 // history" for the rest of the run); the next access retries.
 func TestLoadLockedErrorNotCached(t *testing.T) {
-	store := &errDensityStore{err: errors.New("boom")}
+	store := &errDensityStore{err: errStoreBoom}
 	d := NewDensityLedger(store)
 	if subs, ok := d.loadLocked("k"); ok || len(subs) != 0 {
 		t.Errorf("failed load should report failure and empty subs, got %v/%v", subs, ok)

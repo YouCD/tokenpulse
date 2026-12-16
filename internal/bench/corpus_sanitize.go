@@ -61,17 +61,17 @@ func sanitizeNumericArrays(text string) string {
 			sb.WriteString(text[pos:])
 			return sb.String()
 		}
-		close := matchingBrace(text, open)
-		if close < 0 { // unbalanced (scanner corruption or malformed C): skip this
+		end := matchingBrace(text, open)
+		if end < 0 { // unbalanced (scanner corruption or malformed C): skip this
 			sb.WriteString(text[pos : open+1]) // brace and keep scanning after it
 			pos = open + 1
 			continue
 		}
-		body := text[open+1 : close]
+		body := text[open+1 : end]
 		entries := splitTopLevel(body)
 		if len(entries) <= sanitizeMinEntries || numericRatio(entries) < sanitizeMinNumericRatio {
-			sb.WriteString(text[pos : close+1])
-			pos = close + 1
+			sb.WriteString(text[pos : end+1])
+			pos = end + 1
 			continue
 		}
 		// Bound the table: keep the first sanitizeKeepEntries entries
@@ -82,8 +82,8 @@ func sanitizeNumericArrays(text string) string {
 		sb.WriteString(text[pos : open+1])
 		sb.WriteString(body[:cutPos])
 		fmt.Fprintf(&sb, "\n\t/* … %d further numeric entries elided (lookup-table bound) … */\n\t", n)
-		sb.WriteString(text[close : close+1]) // just the closing brace — not the rest of the doc
-		pos = close + 1
+		sb.WriteString(text[end : end+1]) // just the closing brace — not the rest of the doc
+		pos = end + 1
 	}
 }
 
@@ -292,7 +292,7 @@ func allHexDigits(s string) bool {
 	if s == "" {
 		return false
 	}
-	for i := 0; i < len(s); i++ {
+	for i := range len(s) {
 		c := s[i]
 		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
 			return false

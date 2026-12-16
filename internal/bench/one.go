@@ -108,13 +108,6 @@ type BenchmarkClient struct {
 	artifacts *ArtifactStore // nil = forensic artifact persistence disabled
 }
 
-// SetArtifactStore enables forensic persistence of every request's wire body
-// and assembled response under root (the server data dir), tagged with runID.
-// Called once per runner; an empty root disables persistence.
-func (bc *BenchmarkClient) SetArtifactStore(root, runID string) {
-	bc.artifacts = NewArtifactStore(root, runID)
-}
-
 // NewBenchmarkClient creates a new benchmark client
 func NewBenchmarkClient(baseURL, apiKey string, timeout time.Duration) *BenchmarkClient {
 	client := resty.New()
@@ -129,6 +122,13 @@ func NewBenchmarkClient(baseURL, apiKey string, timeout time.Duration) *Benchmar
 	return &BenchmarkClient{
 		client: client,
 	}
+}
+
+// SetArtifactStore enables forensic persistence of every request's wire body
+// and assembled response under root (the server data dir), tagged with runID.
+// Called once per runner; an empty root disables persistence.
+func (bc *BenchmarkClient) SetArtifactStore(root, runID string) {
+	bc.artifacts = NewArtifactStore(root, runID)
 }
 
 func (bc *BenchmarkClient) One(ctx context.Context, params RequestParams) (*RequestResult, error) {
@@ -250,52 +250,6 @@ func (bc *BenchmarkClient) One(ctx context.Context, params RequestParams) (*Requ
 	return result, nil
 }
 
-// storeArtifacts persists one request's forensic artifacts: the
-// content-addressed wire-body blob plus the response record. st == nil with
-// httpStatus == 0 means nothing was answered (transport failure) — only the
-// payload is stored. httpStatus != 0 stores the error-shaped record instead
-// of the assembled one. Best-effort by contract: failures are logged inside
-// the store and leave the result references empty; this must never affect the
-// measurement.
-func (bc *BenchmarkClient) storeArtifacts(params RequestParams, payload map[string]any, st *streamState, httpStatus int, errBody []byte, result *RequestResult) {
-	if !bc.artifacts.Enabled() {
-		return
-	}
-	if raw, merr := json.Marshal(payload); merr == nil {
-		if sha, ok := bc.artifacts.StorePayload(raw); ok {
-			result.PayloadSHA256 = sha
-		}
-	} else {
-		log.GetLogger().Warnf("artifact payload marshal %s/req%d: %v",
-			pointLabel(params.Model, params.Scenario, params.Ctx, params.Conc, params.Rep), params.ReqI, merr)
-	}
-	if st == nil && httpStatus == 0 {
-		return
-	}
-	var rec ResponseRecord
-	if httpStatus != 0 {
-		rec = ResponseRecord{HTTPStatus: httpStatus, ErrorBody: string(errBody)}
-	} else {
-		rec = ResponseRecord{
-			Content:          st.previewContent.String(),
-			ReasoningContent: st.previewReason.String(),
-			FinishReason:     st.finishReason,
-			Usage:            st.usage,
-		}
-	}
-	name := ResponseName(params.Scenario, params.Ctx, params.Conc, params.Rep, params.ReqI)
-	if rel, ok := bc.artifacts.StoreResponse(name, rec); ok {
-		result.ResponsePath = rel
-	}
-	// Debug-level breadcrumb replacing the old wire-body dump: says WHERE the
-	// request's forensics landed without marshaling or logging the body.
-	if result.PayloadSHA256 != "" || result.ResponsePath != "" {
-		log.GetLogger().Debugf("forensic artifacts %s/req%d: payload=sha256:%s response=%s",
-			pointLabel(params.Model, params.Scenario, params.Ctx, params.Conc, params.Rep), params.ReqI,
-			result.PayloadSHA256, result.ResponsePath)
-	}
-}
-
 // buildPayload constructs the OpenAI chat-completions request payload
 func buildPayload(params RequestParams) map[string]any {
 	payload := map[string]any{
@@ -375,4 +329,50 @@ func (bc *BenchmarkClient) MeasureRTT(ctx context.Context, samples int) float64 
 	}
 
 	return minRTT
+}
+
+// storeArtifacts persists one request's forensic artifacts: the
+// content-addressed wire-body blob plus the response record. st == nil with
+// httpStatus == 0 means nothing was answered (transport failure) — only the
+// payload is stored. httpStatus != 0 stores the error-shaped record instead
+// of the assembled one. Best-effort by contract: failures are logged inside
+// the store and leave the result references empty; this must never affect the
+// measurement.
+func (bc *BenchmarkClient) storeArtifacts(params RequestParams, payload map[string]any, st *streamState, httpStatus int, errBody []byte, result *RequestResult) {
+	if !bc.artifacts.Enabled() {
+		return
+	}
+	if raw, merr := json.Marshal(payload); merr == nil {
+		if sha, ok := bc.artifacts.StorePayload(raw); ok {
+			result.PayloadSHA256 = sha
+		}
+	} else {
+		log.GetLogger().Warnf("artifact payload marshal %s/req%d: %v",
+			pointLabel(params.Model, params.Scenario, params.Ctx, params.Conc, params.Rep), params.ReqI, merr)
+	}
+	if st == nil && httpStatus == 0 {
+		return
+	}
+	var rec ResponseRecord
+	if httpStatus != 0 {
+		rec = ResponseRecord{HTTPStatus: httpStatus, ErrorBody: string(errBody)}
+	} else {
+		rec = ResponseRecord{
+			Content:          st.previewContent.String(),
+			ReasoningContent: st.previewReason.String(),
+			FinishReason:     st.finishReason,
+			Usage:            st.usage,
+		}
+	}
+	name := ResponseName(params.Scenario, params.Ctx, params.Conc, params.Rep, params.ReqI)
+	if rel, ok := bc.artifacts.StoreResponse(name, rec); ok {
+		result.ResponsePath = rel
+	}
+	// Debug-level breadcrumb replacing the old wire-body dump: says WHERE the
+	// request's forensics landed without marshaling or logging the body.
+	if result.PayloadSHA256 != "" || result.ResponsePath != "" {
+		log.GetLogger().Debugf("forensic artifacts %s/req%d: payload=sha256:%s response=%s",
+			pointLabel(params.Model, params.Scenario, params.Ctx, params.Conc, params.Rep), params.ReqI,
+			result.PayloadSHA256, result.ResponsePath)
+	}
 }

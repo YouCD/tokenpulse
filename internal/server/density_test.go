@@ -31,11 +31,9 @@ func TestDensityStoreConcurrentAppend(t *testing.T) {
 	store := densityStore{}
 	const per = 50
 	var wg sync.WaitGroup
-	for g := 0; g < 2; g++ {
-		wg.Add(1)
-		go func(g int) {
-			defer wg.Done()
-			for i := 0; i < per; i++ {
+	for range 2 {
+		wg.Go(func() {
+			for i := range per {
 				if err := store.Append("k|s@fp", bench.DensityObs{
 					Chars: float64(1000 + i), Real: float64(700 + i),
 					Dens: 1.4, Source: "gw", Seen: float64(i),
@@ -44,7 +42,7 @@ func TestDensityStoreConcurrentAppend(t *testing.T) {
 					return
 				}
 			}
-		}(g)
+		})
 	}
 	wg.Wait()
 

@@ -21,16 +21,16 @@ const ctxEdgeTrimRatio = 0.10
 //     stay intact;
 //   - "skip": overflow beyond the ratio, or the edge is non-positive (not
 //     even a zero-input point fits).
-func planCtxEdge(inTok, budget, maxCtx int) (string, int, int) {
+func planCtxEdge(inTok, budget, maxCtx int) (string, int) {
 	excess := inTok + budget + ctxHeadroom - maxCtx
 	if excess <= 0 {
-		return "ok", inTok, excess
+		return "ok", inTok
 	}
 	edge := maxCtx - budget - ctxHeadroom
 	if excess <= int(ctxEdgeTrimRatio*float64(maxCtx)) && edge > 0 {
-		return "edge", edge, excess
+		return "edge", edge
 	}
-	return "skip", 0, excess
+	return "skip", 0
 }
 
 var maxCtxPattern = regexp.MustCompile(`(?:maximum context length is |available context size \()(\d+)`)

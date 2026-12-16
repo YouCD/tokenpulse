@@ -144,11 +144,7 @@
       size="460px"
       custom-class="tokenpulse-drawer"
     >
-      <RequestDetail
-        v-if="selectedRequest"
-        :request="selectedRequest"
-        :run-id="drawerRunId"
-      />
+      <RequestDetail v-if="selectedRequest" :request="selectedRequest" :run-id="drawerRunId" />
     </el-drawer>
 
     <!-- Provider Dialog -->
@@ -234,7 +230,14 @@ const { handleProviderSave, editProvider, delProvider, loadModels } = useProvide
 // measure runs stay hidden from /api/runs, so useRunsData polls
 // /api/rechecks/active on each list refresh and attaches the monitor to a
 // running auto re-measure (same live state as a user-initiated one).
-const { exportRun, deleteRun, bulkDelete, recheckRun, recheckTier: recheckTierApi, recheckFailed } = runsData
+const {
+  exportRun,
+  deleteRun,
+  bulkDelete,
+  recheckRun,
+  recheckTier: recheckTierApi,
+  recheckFailed,
+} = runsData
 
 // Single-tier re-measurement entry point: failed tiers (e.g. a hard 400
 // overflow, which produces no ledger observation) get a fresh single-tier run

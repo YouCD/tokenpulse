@@ -162,18 +162,21 @@ func ResponseName(scenario string, ctx, conc, rep, reqI int) string {
 func writeZstdFile(path string, data []byte) error {
 	f, err := os.Create(path)
 	if err != nil {
-		return err
+		return fmt.Errorf("create %s: %w", path, err)
 	}
 	defer func() { _ = f.Close() }()
 	enc, err := zstd.NewWriter(f, zstd.WithEncoderLevel(artifactCompressLevel))
 	if err != nil {
-		return err
+		return fmt.Errorf("zstd writer %s: %w", path, err)
 	}
 	if _, err := enc.Write(data); err != nil {
 		_ = enc.Close()
-		return err
+		return fmt.Errorf("zstd write %s: %w", path, err)
 	}
-	return enc.Close()
+	if err := enc.Close(); err != nil {
+		return fmt.Errorf("zstd close %s: %w", path, err)
+	}
+	return nil
 }
 
 // ReadZstdFile decompresses a zstd file written by this package. Exported for
@@ -181,13 +184,17 @@ func writeZstdFile(path string, data []byte) error {
 func ReadZstdFile(path string) ([]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
 	defer func() { _ = f.Close() }()
 	r, err := zstd.NewReader(f)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("zstd reader %s: %w", path, err)
 	}
 	defer r.Close()
-	return io.ReadAll(r)
+	b, err := io.ReadAll(r)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", path, err)
+	}
+	return b, nil
 }
