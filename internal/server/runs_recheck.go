@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/youcd/toolkit/log"
+	"gorm.io/gorm"
 
 	"tokenpulse/internal/bench"
 	"tokenpulse/internal/database"
@@ -72,25 +73,38 @@ func (s *Server) mergeRecheckIntoOriginal(meta *bench.RecheckMeta, recheckRunID 
 		// rows are deleted below, so their forensic-artifact references ride
 		// along here too — otherwise the pre-recheck payload blobs and response
 		// records would survive on disk with no DB trail pointing at them.
-		archivePointRevision(p, origID, recheckRunID)
-		// In-place update: the merged session's measurements replace the row.
-		applyRecheckMeasurements(p, rc)
-		if err := database.SavePoint(p); err != nil {
-			log.GetLogger().Errorf("recheck merge: update point %d: %v", p.ID, err)
-			continue
-		}
-		// Requests: the old session's rows go, the new session's rows are
-		// reparented onto the merged point under the source run id.
-		if err := database.DeleteRequestsByPoint(p.ID); err != nil {
-			log.GetLogger().Errorf("recheck merge: drop old requests for point %d: %v", p.ID, err)
-		}
-		for _, r := range rc.Requests {
-			r.ID = 0
-			r.PointID = p.ID
-			r.RunID = origID
-			if err := database.SaveRequest(&r); err != nil {
-				log.GetLogger().Errorf("recheck merge: save request: %v", err)
+		//
+		// Archive + in-place update + request replacement go in as ONE
+		// transaction per point: a crash mid-merge used to be able to persist a
+		// half-state (point updated, old requests deleted, new ones missing),
+		// and the bundle is one commit instead of one per row.
+		err := database.DB.Transaction(func(tx *gorm.DB) error {
+			if err := archivePointRevision(tx, p, origID, recheckRunID); err != nil {
+				return err
 			}
+			// In-place update: the merged session's measurements replace the row.
+			applyRecheckMeasurements(p, rc)
+			if err := tx.Save(p).Error; err != nil {
+				return err
+			}
+			// Requests: the old session's rows go, the new session's rows are
+			// reparented onto the merged point under the source run id.
+			if err := tx.Where("point_id = ?", p.ID).Delete(&database.BenchmarkRequest{}).Error; err != nil {
+				return err
+			}
+			for _, r := range rc.Requests {
+				r.ID = 0
+				r.PointID = p.ID
+				r.RunID = origID
+				if err := tx.Save(&r).Error; err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			log.GetLogger().Errorf("recheck merge: point %d: %v", p.ID, err)
+			continue
 		}
 		merged++
 	}
@@ -126,18 +140,22 @@ func findRecheckPoint(rcPts []database.BenchmarkPoint, p *database.BenchmarkPoin
 
 // archivePointRevision snapshots a point's superseded measurements (plus the
 // forensic-artifact references of its old request rows) into point_revisions
-// before a merge overwrites them.
-func archivePointRevision(p *database.BenchmarkPoint, origID, recheckRunID string) {
+// before a merge overwrites them. It runs inside the merge's transaction: a
+// failed archive fails the whole point merge, so an overwrite never happens
+// without its audit trail.
+func archivePointRevision(tx *gorm.DB, p *database.BenchmarkPoint, origID, recheckRunID string) error {
 	var prevReqs []map[string]any
-	if oldReqs, oerr := database.GetRequests(p.ID); oerr == nil {
-		for _, or := range oldReqs {
-			if or.PayloadSHA256 == "" && or.ResponsePath == "" {
-				continue
-			}
-			prevReqs = append(prevReqs, map[string]any{
-				"req_i": or.ReqI, "payload_sha256": or.PayloadSHA256, "response_path": or.ResponsePath,
-			})
+	var oldReqs []database.BenchmarkRequest
+	if err := tx.Where("point_id = ?", p.ID).Find(&oldReqs).Error; err != nil {
+		return err
+	}
+	for _, or := range oldReqs {
+		if or.PayloadSHA256 == "" && or.ResponsePath == "" {
+			continue
 		}
+		prevReqs = append(prevReqs, map[string]any{
+			"req_i": or.ReqI, "payload_sha256": or.PayloadSHA256, "response_path": or.ResponsePath,
+		})
 	}
 	prev, err := json.Marshal(map[string]any{
 		"all_ok": p.AllOK, "prompt_tokens": p.PromptTokens, "ttft_s": p.TTFTS,
@@ -146,14 +164,12 @@ func archivePointRevision(p *database.BenchmarkPoint, origID, recheckRunID strin
 		"anomalies": p.Anomalies, "err": p.Err, "prev_reqs": prevReqs,
 	})
 	if err != nil {
-		log.GetLogger().Errorf("recheck merge: archive marshal for point %d: %v", p.ID, err)
+		return fmt.Errorf("archive marshal for point %d: %w", p.ID, err)
 	}
-	if serr := database.SavePointRevision(&database.PointRevision{
+	return tx.Save(&database.PointRevision{
 		RunID: origID, PointID: p.ID, Revision: p.Revision + 1,
 		PrevJSON: string(prev), Note: recheckRunID,
-	}); serr != nil {
-		log.GetLogger().Errorf("recheck merge: archive revision for point %d: %v", p.ID, serr)
-	}
+	}).Error
 }
 
 // applyRecheckMeasurements overwrites a source point's measurements with the

@@ -47,10 +47,29 @@ func InitDB(dataDir, logLevel string) (*gorm.DB, error) {
 		DisableForeignKeyConstraintWhenMigrating: true,
 	}
 
-	// Use pure Go SQLite driver (github.com/glebarez/sqlite)
-	db, err := gorm.Open(sqlite.Open(dbPath+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)"), config)
+	// Use pure Go SQLite driver (github.com/glebarez/sqlite).
+	//
+	// Pragma notes:
+	//   - busy_timeout(5000): writers wait instead of failing while another
+	//     connection holds the write lock (WAL still allows only one writer).
+	//   - journal_mode(WAL): readers never block the writer.
+	//   - synchronous(NORMAL): with WAL, NORMAL skips the per-commit fsync —
+	//     the standard WAL pairing. A crash loses at most the tail of the WAL
+	//     (corruption-free), which is an acceptable trade for benchmark rows;
+	//     it removes one fsync per commit from every persist/merge/recheck.
+	db, err := gorm.Open(sqlite.Open(dbPath+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)"), config)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open database: %w", err)
+	}
+
+	// Bound the pool: SQLite serialises writers anyway (one write lock), so
+	// extra open connections only add lock contention and fd churn. A small
+	// pool keeps concurrent API reads flowing while a run persists, without
+	// piling up busy-timeout retries.
+	if sqlDB, derr := db.DB(); derr == nil {
+		sqlDB.SetMaxOpenConns(4)
+		sqlDB.SetMaxIdleConns(4)
+		sqlDB.SetConnMaxLifetime(0)
 	}
 
 	// Auto-migrate schema

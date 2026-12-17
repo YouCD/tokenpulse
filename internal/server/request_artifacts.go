@@ -89,6 +89,37 @@ func resolveRequestRow(runID string, scenario string, ctxTier, conc, rep, reqI i
 	return database.BenchmarkRequest{}, false
 }
 
+// liveArtifactRefs resolves one request's forensic-artifact references from a
+// RUNNING run's in-memory results. The blobs are already on disk (written per
+// request as it completes, see bench.storeArtifacts), but the point/request
+// DB rows only land when the run settles (persistRunPoints), so the
+// DB-backed lookup would 404 mid-run even though the artifact exists and the
+// SSE point events already carry its references to the frontend. ok=false
+// when the run is not active in this process (completed runs fall through to
+// the database) or the tuple is unknown.
+func (s *Server) liveArtifactRefs(runID, scenario string, ctxTier, conc, rep, reqI int) (sha, rel string, ok bool) {
+	s.mu.RLock()
+	runner := s.runners[runID]
+	s.mu.RUnlock()
+	if runner == nil {
+		return "", "", false
+	}
+	res := runner.Results()
+	for i := range res.Points {
+		p := &res.Points[i]
+		if p.Scenario != scenario || p.Ctx != ctxTier || p.Conc != conc || p.Rep != rep {
+			continue
+		}
+		for _, r := range p.Reqs {
+			if r != nil && r.ReqI == reqI {
+				return r.PayloadSHA256, r.ResponsePath, true
+			}
+		}
+		return "", "", false
+	}
+	return "", "", false
+}
+
 // revisionRefs are one superseded measurement's archived artifact references
 // (point_revisions.PrevJSON.prev_reqs — written by the recheck merge since
 // the artifact-archive landed; merges before that archived no refs).
@@ -99,13 +130,18 @@ type revisionRefs struct {
 }
 
 // artifactRefsFor resolves one request's forensic-artifact references.
-// revision <= 0 reads the live request row (the latest measurement);
-// revision > 0 reads the references archived under that point's supersession
-// record — the state before revision N was written (the PointRevision whose
-// Revision == N). ok=false when nothing matches (unknown tuple, missing row,
-// or a revision archived before artifact refs existed).
-func artifactRefsFor(runID, scenario string, ctxTier, conc, rep, reqI, revision int) (sha, rel string, ok bool) {
+// revision <= 0 reads the live request row (the latest measurement); a
+// running run is served from its in-memory results first (the DB rows do not
+// exist until the run settles); revision > 0 reads the references archived
+// under that point's supersession record — the state before revision N was
+// written (the PointRevision whose Revision == N). ok=false when nothing
+// matches (unknown tuple, missing row, or a revision archived before artifact
+// refs existed).
+func (s *Server) artifactRefsFor(runID, scenario string, ctxTier, conc, rep, reqI, revision int) (sha, rel string, ok bool) {
 	if revision <= 0 {
+		if sha, rel, ok := s.liveArtifactRefs(runID, scenario, ctxTier, conc, rep, reqI); ok {
+			return sha, rel, true
+		}
 		row, found := resolveRequestRow(runID, scenario, ctxTier, conc, rep, reqI)
 		if !found {
 			return "", "", false
@@ -150,7 +186,7 @@ func (s *Server) handleRequestPayload(c *gin.Context) {
 		return
 	}
 	revision, _ := strconv.Atoi(c.Query("revision")) // absent/invalid = live row
-	sha, _, found := artifactRefsFor(runID, scenario, ctxTier, conc, rep, reqI, revision)
+	sha, _, found := s.artifactRefsFor(runID, scenario, ctxTier, conc, rep, reqI, revision)
 	if !found || sha == "" {
 		c.JSON(http.StatusNotFound, gin.H{"error": "no payload artifact for this request/revision"})
 		return
@@ -176,7 +212,7 @@ func (s *Server) handleRequestResponse(c *gin.Context) {
 		return
 	}
 	revision, _ := strconv.Atoi(c.Query("revision"))
-	_, rel, found := artifactRefsFor(runID, scenario, ctxTier, conc, rep, reqI, revision)
+	_, rel, found := s.artifactRefsFor(runID, scenario, ctxTier, conc, rep, reqI, revision)
 	if !found || rel == "" {
 		c.JSON(http.StatusNotFound, gin.H{"error": "no response artifact for this request/revision"})
 		return

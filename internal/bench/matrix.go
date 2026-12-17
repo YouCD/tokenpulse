@@ -124,6 +124,11 @@ type MatrixRunner struct {
 	// request goroutine while Run() sets it on the matrix goroutine.
 	cancel context.CancelFunc
 
+	// stopOnce guards the stopFlag close so concurrent Stop callers (two
+	// stop presses, or a stop racing the shutdown drain) cannot double-close
+	// the channel and panic. The server lock no longer serialises stops.
+	stopOnce sync.Once
+
 	// rttS is the network RTT baseline (seconds) measured once at run start.
 	// Written by Run before iterateMatrix starts and only read afterwards,
 	// on the same goroutine — no synchronisation needed. 0 means the probe
@@ -202,8 +207,11 @@ func (mr *MatrixRunner) Run(ctx context.Context) (*MatrixResult, error) {
 	mr.mu.Unlock()
 	defer cancel()
 
-	// Initialize run metadata
+	// Initialize run metadata (under mu: the HTTP detail endpoint snapshots
+	// the result via Results() while the run is live).
+	mr.mu.Lock()
 	mr.results.StartedAt = float64(time.Now().Unix())
+	mr.mu.Unlock()
 
 	// Emit initial config event. Public() strips the API credential so it never
 	// reaches a browser over SSE.
@@ -271,7 +279,9 @@ func (mr *MatrixRunner) Run(ctx context.Context) (*MatrixResult, error) {
 
 	mr.iterateMatrix(ctx)
 
+	mr.mu.Lock()
 	mr.results.FinishedAt = float64(time.Now().Unix())
+	mr.mu.Unlock()
 	return mr.results, nil
 }
 
@@ -281,12 +291,9 @@ func (mr *MatrixRunner) Run(ctx context.Context) (*MatrixResult, error) {
 // until the point finishes — minutes at large contexts — which reads as "the
 // button did nothing".
 func (mr *MatrixRunner) Stop() {
-	select {
-	case <-mr.stopFlag:
-		// Already stopped
-	default:
+	mr.stopOnce.Do(func() {
 		close(mr.stopFlag)
-	}
+	})
 	mr.mu.Lock()
 	cancel := mr.cancel
 	mr.mu.Unlock()
@@ -295,9 +302,18 @@ func (mr *MatrixRunner) Stop() {
 	}
 }
 
-// Results returns the current results of the matrix runner
+// Results returns a consistent SNAPSHOT of the current results. The HTTP
+// detail endpoint polls this while the matrix goroutine is still appending
+// points (handleGetRun for a running run), so handing out mr.results directly
+// would race the appends. The struct is copied and the Points slice cloned;
+// individual points are immutable once appended (their Reqs are final before
+// the append), so the clone is shallow.
 func (mr *MatrixRunner) Results() *MatrixResult {
-	return mr.results
+	mr.mu.Lock()
+	defer mr.mu.Unlock()
+	snap := *mr.results
+	snap.Points = slices.Clone(mr.results.Points)
+	return &snap
 }
 
 // PlannedPoints returns how many measurement points the configuration will

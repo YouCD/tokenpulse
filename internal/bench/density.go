@@ -75,6 +75,12 @@ type DensityLedger struct {
 	store DensityStore
 	mu    sync.Mutex
 	subs  map[string][]DensitySub // cached materialized view, lazily loaded
+	// fps memoizes the corpus fingerprint per scenario. The corpus documents
+	// for one scenario are fixed for the ledger's lifetime (loaded once per
+	// run), and hashing them (sha1 over megabytes) on every needChars/note
+	// call — sizing runs once per concurrent request of every point — was
+	// pure waste.
+	fps map[string]string
 }
 
 // NewDensityLedger wires the ledger to a store; a nil store disables it.
@@ -82,7 +88,7 @@ func NewDensityLedger(store DensityStore) *DensityLedger {
 	if store == nil {
 		return nil
 	}
-	return &DensityLedger{store: store, subs: map[string][]DensitySub{}}
+	return &DensityLedger{store: store, subs: map[string][]DensitySub{}, fps: map[string]string{}}
 }
 
 // corpusFP fingerprints the embedded corpus stream for a scenario so content
@@ -111,12 +117,29 @@ func ledgerKey(model, scenario, fp string) string {
 	return model + "|" + scenario + "@" + fp
 }
 
+// ledgerKeyFPMu/ledgerKeyFPs memoize the embedded-corpus fingerprint per
+// scenario. The embedded corpus is immutable within the process, and
+// LedgerKey is called per scenario on every recheck request (tierHistory),
+// re-walking and re-hashing megabytes of corpus each time otherwise.
+var (
+	ledgerKeyFPMu sync.Mutex
+	ledgerKeyFPs  = map[string]string{}
+)
+
 // LedgerKey returns the persisted ledger key for one (model, scenario) using
 // the embedded corpus fingerprint, so server-side corrections can read a
 // scenario's build history without a runner. ok=false when the scenario has
 // no corpus material (nothing was ever persisted under a key).
 func LedgerKey(model, scenario string) (string, bool) {
-	fp := corpusFP(LoadCorpus("", scenario, maxCorpusFileBytes))
+	ledgerKeyFPMu.Lock()
+	fp, ok := ledgerKeyFPs[scenario]
+	ledgerKeyFPMu.Unlock()
+	if !ok {
+		fp = corpusFP(LoadCorpus("", scenario, maxCorpusFileBytes))
+		ledgerKeyFPMu.Lock()
+		ledgerKeyFPs[scenario] = fp
+		ledgerKeyFPMu.Unlock()
+	}
 	if fp == "" {
 		return "", false
 	}
@@ -128,12 +151,12 @@ func (d *DensityLedger) Subs(model, scenario string, docs []string) []DensitySub
 	if d == nil {
 		return nil
 	}
-	fp := corpusFP(docs)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	fp := d.fpFor(scenario, docs)
 	if fp == "" {
 		return nil
 	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
 	subs, _ := d.loadLocked(ledgerKey(model, scenario, fp))
 	// Deep-copy: the cached view must not be mutable (or raceable) through the
 	// slice handed to diagnostics/tests.
@@ -145,6 +168,20 @@ func (d *DensityLedger) Subs(model, scenario string, docs []string) []DensitySub
 	return out
 }
 
+// fpFor returns the corpus fingerprint for a scenario, memoized after the
+// first computation (callers must hold d.mu). See the fps field comment.
+func (d *DensityLedger) fpFor(scenario string, docs []string) string {
+	if fp, ok := d.fps[scenario]; ok {
+		return fp
+	}
+	fp := corpusFP(docs)
+	if d.fps == nil {
+		d.fps = map[string]string{}
+	}
+	d.fps[scenario] = fp
+	return fp
+}
+
 // note records one measured observation: appends it to the store (the only
 // persistent write path) and folds it into the cached sub-tables so later
 // tiers of the same run benefit immediately. Store errors are best-effort:
@@ -153,14 +190,14 @@ func (d *DensityLedger) note(model, scenario string, docs []string, needChars, p
 	if d == nil || needChars <= 0 || promptTokens <= 0 {
 		return
 	}
-	fp := corpusFP(docs)
+	now := float64(time.Now().Unix())
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	fp := d.fpFor(scenario, docs)
 	if fp == "" {
 		return
 	}
 	key := ledgerKey(model, scenario, fp)
-	now := float64(time.Now().Unix())
-	d.mu.Lock()
-	defer d.mu.Unlock()
 	obs := DensityObs{
 		Chars: float64(needChars), Real: float64(promptTokens),
 		Dens: float64(needChars) / float64(promptTokens), Source: source, Seen: now,
@@ -213,13 +250,13 @@ func (d *DensityLedger) needChars(model, scenario string, docs []string, target 
 	if d == nil || target <= 0 {
 		return 0, false
 	}
-	fp := corpusFP(docs)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	fp := d.fpFor(scenario, docs)
 	if fp == "" {
 		return 0, false
 	}
 	key := ledgerKey(model, scenario, fp)
-	d.mu.Lock()
-	defer d.mu.Unlock()
 	subs, _ := d.loadLocked(key)
 	var best *DensitySub
 	bestMatch := false

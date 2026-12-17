@@ -130,7 +130,14 @@ func (s *Server) Start(port int) error {
 
 	srvErr := make(chan error, 1)
 	go func() {
-		log.GetLogger().Infof("Starting server on %s", addr)
+		// Log the REAL bound address (ln.Addr(), e.g. "[::]:8081") plus the
+		// machine's primary LAN IP: ":8081" alone tells an operator nothing
+		// about which URL to open from another machine.
+		msg := fmt.Sprintf("Starting server on %s (bound %s)", addr, ln.Addr())
+		if ip := localOutboundIP(); ip != "" {
+			msg += fmt.Sprintf(", LAN http://%s:%d", ip, port)
+		}
+		log.GetLogger().Info(msg)
 		if err := s.httpSrv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			srvErr <- fmt.Errorf("server run failed: %w", err)
 		}
@@ -147,6 +154,48 @@ func (s *Server) Start(port int) error {
 	case <-s.shutdownCh:
 		return nil
 	}
+}
+
+// localOutboundIP returns the machine's primary outbound IPv4 address — the
+// one the OS would pick to reach the network — or "" when it cannot be
+// determined. The UDP dial sends NO packet (it only triggers a route lookup),
+// so it works offline and costs nothing. The interface walk is the fallback
+// for hosts without a default route.
+func localOutboundIP() string {
+	// Bounded timeout: the route lookup is local and instant in practice, but
+	// a pathological resolver setup must not delay the startup log line.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	conn, err := (&net.Dialer{}).DialContext(ctx, "udp", "8.8.8.8:80")
+	if err == nil {
+		defer func() { _ = conn.Close() }()
+		if udpAddr, ok := conn.LocalAddr().(*net.UDPAddr); ok && udpAddr.IP != nil {
+			return udpAddr.IP.String()
+		}
+	}
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return ""
+	}
+	for _, iface := range ifaces {
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, addr := range addrs {
+			var ip net.IP
+			switch v := addr.(type) {
+			case *net.IPNet:
+				ip = v.IP
+			case *net.IPAddr:
+				ip = v.IP
+			}
+			if ip4 := ip.To4(); ip4 != nil && !ip4.IsLoopback() && !ip4.IsLinkLocalUnicast() {
+				return ip4.String()
+			}
+		}
+	}
+	return ""
 }
 
 // Shutdown gracefully stops the server. Order matters:

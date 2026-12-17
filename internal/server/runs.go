@@ -54,9 +54,6 @@ func (s *Server) handleDeleteRun(c *gin.Context) {
 
 // handleListRuns returns a list of completed runs
 func (s *Server) handleListRuns(c *gin.Context) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
 	// Get pagination parameters
 	limit := 50
 	offset := 0
@@ -171,12 +168,17 @@ func computeScenarioSpans(points []models.Point) []scenarioSpan {
 func (s *Server) handleGetRun(c *gin.Context) {
 	runID := c.Param("run_id")
 
+	// Only the map lookup needs the server lock: the runner and the database
+	// queries below are safe on their own (Results() snapshots under the
+	// runner's own mutex), and holding s.mu across the DB work would block
+	// run start/stop for the duration of a slow query.
 	s.mu.RLock()
-	defer s.mu.RUnlock()
+	runner := s.runners[runID]
+	s.mu.RUnlock()
 
 	// Check if run is active: return in-memory partial results plus the
 	// stored config (the placeholder row written at start time).
-	if runner, ok := s.runners[runID]; ok {
+	if runner != nil {
 		res := runner.Results()
 		resp := gin.H{
 			"run_id":         runID,
@@ -241,9 +243,9 @@ func (s *Server) handleAnnotateRun(c *gin.Context) {
 		return
 	}
 
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
+	// No s.mu needed: this handler only touches the database (the runners
+	// map is not consulted), so holding the server lock across the DB work
+	// would only block run start/stop.
 	run, err := database.GetRun(runID)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Run not found"})
@@ -337,8 +339,7 @@ func (s *Server) handleStartRun(c *gin.Context) {
 		return
 	}
 
-	// Scenario ids are checked against the engine's own table, not merely for
-	// non-emptiness. buildMessages falls back to "creative" for anything it does
+	// Scenario ids are checked against the engine's own table, not merely for	// non-emptiness. buildMessages falls back to "creative" for anything it does
 	// not recognise, so an unvalidated id would produce a run that looks fine
 	// and reports the wrong scenario's numbers.
 	if err := bench.ValidateScenarios(cfg.Scenarios); err != nil {
@@ -373,10 +374,14 @@ func (s *Server) handleStartRun(c *gin.Context) {
 func (s *Server) handleStopRun(c *gin.Context) {
 	runID := c.Param("run_id")
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
+	// Look the runner up under the read lock and release before stopping:
+	// Stop() is idempotent (idempotent close + context cancel), so a
+	// concurrent stop needs no serialisation, and the write lock would only
+	// block run starts meanwhile.
+	s.mu.RLock()
 	runner, ok := s.runners[runID]
+	s.mu.RUnlock()
+
 	if !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Run not found"})
 		return

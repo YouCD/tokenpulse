@@ -100,14 +100,17 @@ func main() {
 		// Wrap io/fs.FS into http.FileSystem for Gin's StaticFS method
 		srv.Router().StaticFS("/static", http.FS(staticFS))
 
-		// Also serve the root index.html
+		// Read index.html once at startup: it is immutable for the process's
+		// lifetime (embedded FS), and re-reading it on every request meant a
+		// fresh allocation + FS lookup per page load for nothing.
+		indexHTML, err := fs.ReadFile(distFS, "index.html")
+		if err != nil {
+			log.GetLogger().Fatalf("Failed to read index.html: %v", err)
+		}
+
+		// Also serve the root index.html from the cached bytes
 		srv.Router().GET("/", func(c *gin.Context) {
-			data, err := fs.ReadFile(distFS, "index.html")
-			if err != nil {
-				c.String(http.StatusInternalServerError, "Failed to read index.html: %v", err)
-				return
-			}
-			c.Data(http.StatusOK, "text/html; charset=utf-8", data)
+			c.Data(http.StatusOK, "text/html; charset=utf-8", indexHTML)
 		})
 	} else {
 		log.GetLogger().Info("Frontend not embedded (backend-only build); API only")

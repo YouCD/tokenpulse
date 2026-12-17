@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/youcd/toolkit/log"
+	"gorm.io/gorm"
 
 	"tokenpulse/internal/bench"
 	"tokenpulse/internal/database"
@@ -265,8 +266,19 @@ func summarizeRunPoints(results *bench.MatrixResult) (avgDecode, avgPrefill, avg
 
 // persistRunPoints writes the run's points and their requests, indexes the
 // forensic payload blobs they reference, and returns the request count.
+//
+// Every row goes in as ONE transaction. Row-at-a-time meant one SQLite commit
+// (and its fsync) per row — thousands of commits for a large matrix — while
+// the whole set is written after the run settles, so bundling costs nothing
+// in latency and collapses the write into a single commit. A failed
+// transaction persists nothing and logs; that is the honest outcome for the
+// disk-level failures that actually happen here.
 func (s *Server) persistRunPoints(runID string, results *bench.MatrixResult) int {
-	reqCount := 0
+	type pointRows struct {
+		point *database.BenchmarkPoint
+		reqs  []*database.BenchmarkRequest
+	}
+	rows := make([]pointRows, 0, len(results.Points))
 	payloadShas := make(map[string]bool) // distinct forensic payload blobs to index below
 	for _, point := range results.Points {
 		dbPoint := &database.BenchmarkPoint{
@@ -308,18 +320,11 @@ func (s *Server) persistRunPoints(runID string, results *bench.MatrixResult) int
 			}
 		}
 
-		if err := database.SavePoint(dbPoint); err != nil {
-			log.GetLogger().Errorf("Failed to save point for run %s: %v", runID, err)
-			continue
-		}
-
-		// Save requests for this point
-		reqCount += len(point.Reqs)
+		pr := pointRows{point: dbPoint}
 		for _, req := range point.Reqs {
 			dbReq := &database.BenchmarkRequest{
-				PointID: dbPoint.ID,
-				RunID:   runID,
-				ReqI:    req.ReqI,
+				RunID: runID,
+				ReqI:  req.ReqI,
 
 				PromptTokens: req.PromptTokens,
 				OutTokens:    req.OutTokens,
@@ -347,13 +352,32 @@ func (s *Server) persistRunPoints(runID string, results *bench.MatrixResult) int
 				ResponsePath:  req.ResponsePath,
 			}
 
-			if err := database.SaveRequest(dbReq); err != nil {
-				log.GetLogger().Errorf("Failed to save request for run %s: %v", runID, err)
-			}
+			pr.reqs = append(pr.reqs, dbReq)
 			if req.PayloadSHA256 != "" {
 				payloadShas[req.PayloadSHA256] = true
 			}
 		}
+		rows = append(rows, pr)
+	}
+
+	reqCount := 0
+	if err := database.DB.Transaction(func(tx *gorm.DB) error {
+		for _, pr := range rows {
+			if err := tx.Save(pr.point).Error; err != nil {
+				return err
+			}
+			for _, dbReq := range pr.reqs {
+				dbReq.PointID = pr.point.ID
+				if err := tx.Save(dbReq).Error; err != nil {
+					return err
+				}
+				reqCount++
+			}
+		}
+		return nil
+	}); err != nil {
+		log.GetLogger().Errorf("Failed to persist run %s: %v", runID, err)
+		return 0
 	}
 
 	// Index the forensic payload blobs this run sent (best-effort: the blobs

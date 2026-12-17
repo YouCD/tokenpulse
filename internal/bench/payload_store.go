@@ -4,10 +4,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"github.com/klauspost/compress/zstd"
 	"github.com/youcd/toolkit/log"
@@ -156,26 +158,56 @@ func ResponseName(scenario string, ctx, conc, rep, reqI int) string {
 	return fmt.Sprintf("%s_%d_c%d_rep%d_r%d", scenario, ctx, conc, rep, reqI)
 }
 
+// zstdWriterPool recycles zstd.Encoder instances: NewWriter allocates the
+// encoder state and internal block buffers, and a large matrix writes one
+// artifact per request (thousands of allocations per run). Encoders are
+// reusable after Close (the docs guarantee it) via Reset, and Close does not
+// close the underlying writer, so the file stays owned by the caller.
+var zstdWriterPool = sync.Pool{
+	New: func() any {
+		// A nil writer is valid until Reset ("if the encoder will be used for
+		// encoding blocks a nil writer can be used"); the options are fixed,
+		// so NewWriter can only fail on a programming error — panic is right.
+		enc, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(artifactCompressLevel))
+		if err != nil {
+			panic(err)
+		}
+		return enc
+	},
+}
+
+// errZstdPoolType is the static sentinel for a corrupted zstd pool (only
+// *zstd.Encoder ever goes in; a mismatch is a programming error).
+var errZstdPoolType = errors.New("zstd pool: unexpected encoder type")
+
 // writeZstdFile writes data compressed with zstd to path (atomically via the
 // caller's tmp+rename). Level 3, streaming — the 450KB bodies never buffer
-// twice.
+// twice. The encoder comes from a pool: Reset points it at the fresh file,
+// Close flushes the final frame (it does NOT close the file), and the
+// encoder goes back to the pool either way.
 func writeZstdFile(path string, data []byte) error {
 	f, err := os.Create(path)
 	if err != nil {
 		return fmt.Errorf("create %s: %w", path, err)
 	}
 	defer func() { _ = f.Close() }()
-	enc, err := zstd.NewWriter(f, zstd.WithEncoderLevel(artifactCompressLevel))
-	if err != nil {
-		return fmt.Errorf("zstd writer %s: %w", path, err)
+
+	encAny, ok := zstdWriterPool.Get().(*zstd.Encoder)
+	if !ok {
+		return fmt.Errorf("%w %T", errZstdPoolType, encAny)
 	}
+	enc := encAny
+	enc.Reset(f)
 	if _, err := enc.Write(data); err != nil {
 		_ = enc.Close()
+		zstdWriterPool.Put(enc)
 		return fmt.Errorf("zstd write %s: %w", path, err)
 	}
 	if err := enc.Close(); err != nil {
+		zstdWriterPool.Put(enc)
 		return fmt.Errorf("zstd close %s: %w", path, err)
 	}
+	zstdWriterPool.Put(enc)
 	return nil
 }
 

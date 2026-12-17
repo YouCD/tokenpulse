@@ -221,7 +221,9 @@ func (mr *MatrixRunner) runAndRecordPoint(
 	// outright. Without it a wrong model id turns into a full-matrix wait for
 	// 0% success.
 	if msg, tripped := breaker.observe(point); tripped {
+		mr.mu.Lock()
 		mr.results.Err = msg
+		mr.mu.Unlock()
 		log.GetLogger().Errorf("run %s: circuit breaker tripped: %s", mr.results.RunID, msg)
 		mr.emitEvent(map[string]any{"type": EventError, "msg": msg})
 		return true
@@ -234,8 +236,11 @@ func (mr *MatrixRunner) runAndRecordPoint(
 func (mr *MatrixRunner) checkStop() bool {
 	select {
 	case <-mr.stopFlag:
-		if !mr.results.Stopped {
-			mr.results.Stopped = true
+		mr.mu.Lock()
+		first := !mr.results.Stopped
+		mr.results.Stopped = true
+		mr.mu.Unlock()
+		if first {
 			mr.emitEvent(map[string]any{"type": EventStopped})
 		}
 		return true
