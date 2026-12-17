@@ -279,6 +279,11 @@ func (mr *MatrixRunner) Run(ctx context.Context) (*MatrixResult, error) {
 
 	mr.iterateMatrix(ctx)
 
+	// Drain the async forensic-artifact writes so every blob is on disk before
+	// the run settles: the detail view's download links resolve immediately,
+	// and the persisted request rows reference files that exist.
+	mr.client.FlushArtifacts()
+
 	mr.mu.Lock()
 	mr.results.FinishedAt = float64(time.Now().Unix())
 	mr.mu.Unlock()

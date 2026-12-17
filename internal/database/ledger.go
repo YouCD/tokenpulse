@@ -24,3 +24,26 @@ type DensityObsRow struct {
 func (DensityObsRow) TableName() string {
 	return "density_obs"
 }
+
+// DensityPruneKeepPerKey bounds the append-only ledger: the read side
+// materializes sub-tables from these rows, and a sub-table keeps at most
+// DensityLedgerMaxPoints anchors (max DensityLedgerMaxSubtables per key), so a
+// generous per-key keep count reproduces the materialized view exactly while
+// capping unbounded growth across many runs.
+const DensityPruneKeepPerKey = 2000
+
+// PruneDensityObs deletes older observations, keeping the newest
+// keepPerKey rows per ledger_key. The ledger is append-only by design (no
+// read-modify-write), so pruning is the only reclamation path; it is safe
+// because the materialized sub-tables are rebuilt from the surviving rows on
+// every load. Called once per run settle.
+func PruneDensityObs(keepPerKey int) error {
+	return DB.Exec(`
+		DELETE FROM density_obs
+		WHERE id NOT IN (
+			SELECT id FROM (
+				SELECT id, ROW_NUMBER() OVER (PARTITION BY ledger_key ORDER BY id DESC) AS rn
+				FROM density_obs
+			) WHERE rn <= ?
+		)`, keepPerKey).Error
+}

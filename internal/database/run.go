@@ -13,9 +13,12 @@ import (
 
 // BenchmarkRun represents a single benchmark run in the database
 type BenchmarkRun struct {
-	ID         uint      `gorm:"primaryKey"`
-	RunID      string    `gorm:"uniqueIndex;size:100;not null"`
-	StartedAt  time.Time `gorm:"not null"`
+	ID    uint   `gorm:"primaryKey"`
+	RunID string `gorm:"uniqueIndex;size:100;not null"`
+	// StartedAt is the run list's sort key (ORDER BY started_at DESC); an index
+	// lets SQLite walk it in order and stop at the LIMIT instead of sorting the
+	// whole table on every /api/runs page load.
+	StartedAt  time.Time `gorm:"not null;index"`
 	FinishedAt time.Time
 	Status     string `gorm:"size:20;default:'pending'"` // pending, running, completed, failed, stopped
 

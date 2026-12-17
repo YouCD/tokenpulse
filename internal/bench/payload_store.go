@@ -44,19 +44,32 @@ const (
 	// artifactCompressLevel is zstd's default level: best ratio/speed balance
 	// for one-shot writes of code-like text (~4-6x).
 	artifactCompressLevel = zstd.SpeedDefault
+	// artifactWriteWorkers bounds concurrent artifact writes. A blob write is
+	// zstd-compress + file I/O (~ms for a 500KB body); running it off the
+	// request goroutine keeps that cost off the point's critical path, and a
+	// small pool avoids flooding the disk with parallel writers.
+	artifactWriteWorkers = 4
 )
 
 // ArtifactStore writes forensic artifacts under a root directory (the server's
 // data dir). A zero root disables persistence; every Store method then returns
 // ok=false and the caller leaves its result fields empty.
+//
+// Blob writes are asynchronous: Store methods compute the content address and
+// return it immediately, queuing the zstd write to a bounded worker pool so the
+// cost does not sit on the request goroutine. Flush drains the queue; the server
+// calls it once at run end so every blob is on disk before the run settles.
 type ArtifactStore struct {
 	root  string
 	runID string
+	// writeSem bounds concurrent blob writes; wg tracks them so Flush can drain.
+	writeSem chan struct{}
+	wg       sync.WaitGroup
 }
 
 // NewArtifactStore builds a store rooted at root. An empty root disables it.
 func NewArtifactStore(root, runID string) *ArtifactStore {
-	return &ArtifactStore{root: root, runID: runID}
+	return &ArtifactStore{root: root, runID: runID, writeSem: make(chan struct{}, artifactWriteWorkers)}
 }
 
 // Enabled reports whether persistence is on.
@@ -72,11 +85,12 @@ func PayloadBlobPath(root, sha256hex string) string {
 	return filepath.Join(root, payloadDirName, sha256hex[:2], sha256hex+".json.zst")
 }
 
-// StorePayload writes raw (uncompressed wire JSON) to the content-addressed
-// blob path and returns its sha256 hex. An existing identical blob is not
-// rewritten (content-addressed dedupe). Writes go through a temp file +
-// rename so concurrent writers of the same content can never leave a torn
-// blob, and a failed write leaves no .tmp behind.
+// StorePayload computes the content address of raw (uncompressed wire JSON)
+// and returns its sha256 hex, queuing the blob write asynchronously. An
+// existing identical blob is not rewritten (content-addressed dedupe). Writes
+// go through a temp file + rename so concurrent writers of the same content
+// can never leave a torn blob, and a failed write leaves no .tmp behind.
+// The returned sha is valid immediately; the blob lands on disk by Flush.
 func (a *ArtifactStore) StorePayload(raw []byte) (sha256hex string, ok bool) {
 	if !a.Enabled() || len(raw) == 0 {
 		return "", false
@@ -87,21 +101,7 @@ func (a *ArtifactStore) StorePayload(raw []byte) (sha256hex string, ok bool) {
 	if _, err := os.Stat(path); err == nil {
 		return sha256hex, true // already on disk (dedupe across runs/repeats)
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-		log.GetLogger().Warnf("artifact payload mkdir %s: %v", filepath.Dir(path), err)
-		return "", false
-	}
-	tmp := path + ".tmp"
-	if err := writeZstdFile(tmp, raw); err != nil {
-		log.GetLogger().Warnf("artifact payload write %s: %v", path, err)
-		_ = os.Remove(tmp)
-		return "", false
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		log.GetLogger().Warnf("artifact payload rename %s: %v", path, err)
-		_ = os.Remove(tmp)
-		return "", false
-	}
+	a.submitWrite(path, raw)
 	return sha256hex, true
 }
 
@@ -118,11 +118,12 @@ type ResponseRecord struct {
 	ErrorBody  string `json:"error_body,omitempty"`
 }
 
-// StoreResponse writes the response record for one request under
-// <root>/responses/<runID>/<name>.json.zst and returns the path relative to
-// the artifact root (what the DB stores — portable across machines). name
-// must be unique per request within a run (the caller builds it from the
-// scenario/ctx/conc/rep/req tuple).
+// StoreResponse computes the response record's artifact path under
+// <root>/responses/<runID>/<name>.json.zst and returns it relative to the
+// artifact root (what the DB stores — portable across machines), queuing the
+// write asynchronously. name must be unique per request within a run (the
+// caller builds it from the scenario/ctx/conc/rep/req tuple). The returned
+// path is valid immediately; the blob lands on disk by Flush.
 func (a *ArtifactStore) StoreResponse(name string, rec ResponseRecord) (relPath string, ok bool) {
 	if !a.Enabled() || name == "" {
 		return "", false
@@ -133,23 +134,51 @@ func (a *ArtifactStore) StoreResponse(name string, rec ResponseRecord) (relPath 
 		return "", false
 	}
 	rel := filepath.Join(responseDirName, a.runID, name+".json.zst")
-	path := filepath.Join(a.root, rel)
+	a.submitWrite(filepath.Join(a.root, rel), raw)
+	return rel, true
+}
+
+// Flush waits for all pending artifact writes to land. The server calls it once
+// at run end so every blob is on disk before the run settles and the user can
+// download it from the detail view.
+func (a *ArtifactStore) Flush() {
+	a.wg.Wait()
+}
+
+// submitWrite queues one blob write (zstd tmp + atomic rename) to run off the
+// caller's goroutine. Concurrency is bounded by writeSem (the send blocks while
+// the pool is saturated, which is the backpressure that keeps memory bounded);
+// the write itself is best-effort — failures are logged and leave the caller's
+// reference set, matching the store's best-effort contract.
+func (a *ArtifactStore) submitWrite(path string, data []byte) {
+	a.wg.Add(1)
+	a.writeSem <- struct{}{}
+	go func() {
+		defer func() {
+			a.wg.Done()
+			<-a.writeSem
+		}()
+		a.writeBlob(path, data)
+	}()
+}
+
+// writeBlob performs the actual zstd tmp + rename write. Atomic via rename, so
+// a concurrent writer of the same content can never leave a torn blob.
+func (a *ArtifactStore) writeBlob(path string, data []byte) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-		log.GetLogger().Warnf("artifact response mkdir %s: %v", filepath.Dir(path), err)
-		return "", false
+		log.GetLogger().Warnf("artifact mkdir %s: %v", filepath.Dir(path), err)
+		return
 	}
 	tmp := path + ".tmp"
-	if err := writeZstdFile(tmp, raw); err != nil {
-		log.GetLogger().Warnf("artifact response write %s: %v", path, err)
+	if err := writeZstdFile(tmp, data); err != nil {
+		log.GetLogger().Warnf("artifact write %s: %v", path, err)
 		_ = os.Remove(tmp)
-		return "", false
+		return
 	}
 	if err := os.Rename(tmp, path); err != nil {
-		log.GetLogger().Warnf("artifact response rename %s: %v", path, err)
+		log.GetLogger().Warnf("artifact rename %s: %v", path, err)
 		_ = os.Remove(tmp)
-		return "", false
 	}
-	return rel, true
 }
 
 // ResponseName builds the per-request response artifact name from the request

@@ -228,6 +228,13 @@ func (s *Server) saveRunToDatabase(runID string, cfg bench.MatrixConfig, results
 
 	reqCount := s.persistRunPoints(runID, results)
 
+	// Reclaim the append-only density ledger: keep the newest observations per
+	// key so the table stays bounded across many runs. Best-effort — a failed
+	// prune only means the table grows a little longer.
+	if err := database.PruneDensityObs(database.DensityPruneKeepPerKey); err != nil {
+		log.GetLogger().Warnf("density ledger prune: %v", err)
+	}
+
 	log.GetLogger().Infof("run %s persisted: %d point(s), %d request(s)", runID, len(results.Points), reqCount)
 }
 

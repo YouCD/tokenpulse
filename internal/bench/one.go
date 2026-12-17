@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
 	"strings"
 	"time"
 
@@ -114,6 +116,7 @@ func NewBenchmarkClient(baseURL, apiKey string, timeout time.Duration) *Benchmar
 	client.SetBaseURL(baseURL)
 	client.SetTimeout(timeout)
 	client.SetHeader("Content-Type", "application/json")
+	client.SetTransport(benchTransport())
 
 	if apiKey != "" {
 		client.SetAuthToken(apiKey)
@@ -124,11 +127,51 @@ func NewBenchmarkClient(baseURL, apiKey string, timeout time.Duration) *Benchmar
 	}
 }
 
+// benchTransport builds the HTTP transport for benchmark requests. resty's
+// default client rides http.DefaultTransport, whose MaxIdleConnsPerHost is 2
+// (Go's DefaultMaxIdleConnsPerHost): a point fires conc requests at one
+// gateway at once, and when the point ends every connection past the 2-idle
+// cap is closed — the next point re-dials them. One() takes its start
+// timestamp before the request goes out, so each re-dial's TCP (and TLS)
+// round trip lands inside the measured TTFT: on a plain-HTTP remote gateway
+// that is one RTT of fabricated latency per excess connection per point.
+// Size the idle pool above any realistic concurrency so connections survive
+// across points. HTTPS gateways multiplex every request over one HTTP/2
+// connection regardless (ForceAttemptHTTP2), so the pool sizing only
+// matters for plain-HTTP gateways — the common local case is unaffected
+// either way, but the cost of getting it right is zero.
+func benchTransport() *http.Transport {
+	return &http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		ForceAttemptHTTP2:     true,
+		DialContext: (&net.Dialer{
+			Timeout:   30 * time.Second,
+			KeepAlive: 30 * time.Second,
+			DualStack: true,
+		}).DialContext,
+		MaxIdleConns:          256,
+		MaxIdleConnsPerHost:   256,
+		MaxConnsPerHost:       0, // concurrency is bounded by the matrix, not the pool
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: 1 * time.Second,
+	}
+}
+
 // SetArtifactStore enables forensic persistence of every request's wire body
 // and assembled response under root (the server data dir), tagged with runID.
 // Called once per runner; an empty root disables persistence.
 func (bc *BenchmarkClient) SetArtifactStore(root, runID string) {
 	bc.artifacts = NewArtifactStore(root, runID)
+}
+
+// FlushArtifacts drains pending forensic-artifact writes so every blob is on
+// disk. Called once at run end (before the run settles and is persisted), so
+// the detail view's download links resolve immediately afterwards.
+func (bc *BenchmarkClient) FlushArtifacts() {
+	if bc.artifacts != nil {
+		bc.artifacts.Flush()
+	}
 }
 
 func (bc *BenchmarkClient) One(ctx context.Context, params RequestParams) (*RequestResult, error) {

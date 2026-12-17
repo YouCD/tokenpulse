@@ -190,9 +190,15 @@ func buildMessages(scenario string, targetTokens int, nonce, replyMode string, c
 			filler += sc.Filler
 		}
 		bounds = nil
-	}
-	if rs := []rune(filler); len(rs) > needChars {
-		filler = string(rs[:needChars])
+		// Snap the repeated synthetic filler back to needChars runes: the
+		// repeat loop overshoots by up to one filler copy. The corpus path
+		// needs no check here — corpusFiller truncates to needChars runes
+		// itself — and converting its output to []rune per request was a
+		// pure O(n) allocation (megabytes at the 128K tiers) for a condition
+		// that is always false on that path.
+		if rs := []rune(filler); len(rs) > needChars {
+			filler = string(rs[:needChars])
+		}
 	}
 
 	userMsg := fmt.Sprintf("%s%s\n\n任务：%s", head, filler, instr)

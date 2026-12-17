@@ -74,6 +74,7 @@ func TestOnePersistsPayloadAndResponseArtifacts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("One: %v", err)
 	}
+	bc.FlushArtifacts() // blob writes are async; drain before reading them back
 
 	// Wire identity: sha256 of the bytes the gateway actually received.
 	sum := sha256.Sum256(wire)
@@ -152,6 +153,7 @@ func TestOnePersistsArtifactsForEmptyStream(t *testing.T) {
 	if !errors.Is(err, ErrEmptyOutput) {
 		t.Fatalf("One err = %v, want ErrEmptyOutput", err)
 	}
+	bc.FlushArtifacts()
 	if res.PayloadSHA256 == "" || res.ResponsePath == "" {
 		t.Fatalf("artifacts missing on empty-output path: sha=%q path=%q", res.PayloadSHA256, res.ResponsePath)
 	}
@@ -182,6 +184,7 @@ func TestOnePersistsArtifactsForHTTPError(t *testing.T) {
 	if err == nil {
 		t.Fatal("One: want error for 400")
 	}
+	bc.FlushArtifacts()
 	if res.PayloadSHA256 == "" || res.ResponsePath == "" {
 		t.Fatalf("artifacts missing on HTTP-error path: sha=%q path=%q", res.PayloadSHA256, res.ResponsePath)
 	}

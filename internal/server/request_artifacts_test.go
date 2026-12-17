@@ -35,6 +35,7 @@ func seedRequestArtifacts(t *testing.T, server *Server, runID string) {
 	if !ok {
 		t.Fatal("seed response write failed")
 	}
+	store.Flush() // blob writes are async; drain before the endpoints read them
 	row := database.BenchmarkRequest{
 		PointID: point.ID, RunID: runID, ReqI: 0,
 		PayloadSHA256: sha, ResponsePath: rel,
@@ -169,6 +170,9 @@ func TestPointRevisionArtifactServing(t *testing.T) {
 	if !ok {
 		t.Fatal("seed new payload")
 	}
+	// Blob writes are async (see ArtifactStore.submitWrite); drain before the
+	// artifact endpoints read them, or the test races the write goroutines.
+	store.Flush()
 
 	if err := database.SaveRequest(&database.BenchmarkRequest{
 		PointID: point.ID, RunID: runID, ReqI: 0,

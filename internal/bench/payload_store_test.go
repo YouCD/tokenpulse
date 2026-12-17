@@ -16,6 +16,7 @@ func TestArtifactStorePayloadRoundTripAndDedupe(t *testing.T) {
 	if !ok {
 		t.Fatal("StorePayload: not ok")
 	}
+	a.Flush() // blob writes are async; drain before reading the file back
 
 	// Round trip: the blob decompresses back to the exact wire bytes.
 	data, err := ReadZstdFile(PayloadBlobPath(root, sha1))
@@ -58,6 +59,7 @@ func TestArtifactStorePayloadRoundTripAndDedupe(t *testing.T) {
 	if !ok || sha3 == sha1 {
 		t.Fatalf("different content: got (%q, %v)", sha3, ok)
 	}
+	a.Flush()
 
 	// No temp litter behind.
 	litter, _ := filepath.Glob(filepath.Join(root, "payloads", "*", "*.tmp"))
@@ -102,6 +104,7 @@ func TestArtifactStoreResponseRecord(t *testing.T) {
 	if !ok {
 		t.Fatal("StoreResponse: not ok")
 	}
+	a.Flush() // blob writes are async; drain before reading the file back
 	wantRel := filepath.Join("responses", "1797", name+".json.zst")
 	if rel != wantRel {
 		t.Errorf("rel path = %q, want %q", rel, wantRel)
