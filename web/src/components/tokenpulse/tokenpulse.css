@@ -71,7 +71,10 @@ body {
   font-family: var(--sans);
   font-size: 14px;
   line-height: 1.6;
-  overflow-x: hidden;
+  /* clip, NOT hidden: hidden makes body a scroll container whose scrollport
+     never scrolls internally, which silently disables every position:sticky
+     in the page. clip masks horizontal overflow without creating a scrollport. */
+  overflow-x: clip;
   min-height: 100vh;
 }
 
@@ -243,12 +246,8 @@ body[data-view='compare'] .bg-aurora {
 
 /* ============================== Navigation ============================== */
 .nav {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
+  flex: none;
   height: var(--nav-h);
-  z-index: 50;
   background: var(--nav-glass);
   backdrop-filter: blur(14px);
   border-bottom: 1px solid var(--line);
@@ -433,16 +432,40 @@ default header margin */
 }
 
 /* ============================== Layout ============================== */
+/* App-shell: the root is a 100vh flex column (nav / main / footer) and the
+   window never scrolls. .main clips and hands the height to the active view,
+   which scrolls internally. No fixed/sticky offsets live here anymore. */
+.tokenpulse-app {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
 .main {
   position: relative;
   z-index: 1;
   max-width: 1460px;
+  width: 100%;
   margin: 0 auto;
-  padding: calc(var(--nav-h) + 22px) 20px 30px;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 16px 20px 12px;
+  overflow: hidden;
 }
 
 .view {
-  animation: viewIn 0.4s ease both;
+  height: 100%;
+  /* Flex column so the view root (.view > *) gets a definite height and the
+     grid inside becomes the scrollport. Each view root owns its own internal
+     scrollport; the wrapper only clips. */
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  /* backwards, NOT both: fill-both would freeze an identity transform on the
+     element forever, turning it into a containing-block trap for any
+     position:fixed descendant. */
+  animation: viewIn 0.4s ease backwards;
 }
 
 .panel {
@@ -462,6 +485,27 @@ default header margin */
   gap: 9px;
   margin-bottom: 14px;
   flex-wrap: wrap;
+}
+
+/* Records-panel run name: the model-ID half ellipsizes when long, the
+   trailing timestamp half is flex-none and never truncates. */
+.run-name {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+}
+
+.run-name-id {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.run-name-time {
+  flex: none;
+  white-space: nowrap;
 }
 
 .p-kicker {
@@ -507,7 +551,7 @@ default header margin */
 
 .bench-grid {
   display: grid;
-  grid-template-columns: 362px minmax(0, 1fr);
+  grid-template-columns: 352px minmax(0, 1fr);
   gap: 16px;
   align-items: start;
 }
@@ -580,10 +624,88 @@ default header margin */
   justify-content: center;
 }
 
-/* Note: no sticky rail here on purpose — the app scrolls the window (el-main
-   has overflow:auto but auto height, so it is never the scrollport), and a
-   sticky item pinned to a non-scrolling scrollport simply never engages.
-   Revisit only if the shell ever becomes a fixed-height scroller. */
+/* ============================== Shared view shell ==============================
+   All three views (bench / results / compare) share ONE pattern:
+   - a view is a flex-column row of the app shell and never scrolls itself;
+   - its title row (.view-head) is a flex-none header that always stays put;
+   - the grid below is the single scroll viewport for the whole body;
+   - the left rail (.side-col) sticks to the top of that viewport; the card
+     caps its height, its chrome stays put, and its body scrolls. */
+.view > * {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.view > * > .view-head {
+  flex: none;
+}
+
+.view > * > :not(.view-head) {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.side-col {
+  position: sticky;
+  top: 0;
+  align-self: start;
+  min-height: 0;
+}
+
+.side-col > .el-card {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: calc(100vh - 230px);
+}
+
+/* Expanded cards scroll their body internally; collapsed rails keep their
+   own centering rules (and must not gain a stray scrollbar). */
+.side-col > .el-card:not(.collapsed) > .el-card__body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* Right columns keep natural height — the grid viewport scrolls the stack. */
+.main-col {
+  overflow: visible;
+}
+
+/* The compare grid is a fixed-height flex column (the scroll viewport), so its
+   card children shrink to fit by default and each el-card__body (EP base
+   overflow:auto) scrolls internally. flex:none lets the cards spread at
+   natural height; the grid viewport scrolls the whole stack instead. */
+.compare-view .compare-grid > * {
+  flex: none;
+}
+
+/* Bench left rail: same pattern as the results rail — the column itself never
+   scrolls; the config card caps its height and its form body scrolls inside,
+   so the card header (title + fold caret) stays put. */
+.bench-view .side-col {
+  position: sticky;
+  top: 0;
+  align-self: start;
+  min-height: 0;
+}
+
+.bench-view .config-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: calc(100vh - 230px);
+}
+
+.bench-view .config-panel > .el-card__body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
 
 .side-col,
 .main-col {
@@ -598,7 +720,7 @@ default header margin */
   display: flex;
   align-items: center;
   gap: 12px;
-  margin-bottom: 16px;
+  margin-bottom: 14px;
   flex-wrap: wrap;
 }
 
@@ -620,6 +742,14 @@ default header margin */
 .view-sub {
   font-size: 12px;
   color: var(--dim);
+}
+
+/* The compare view's scenario switch lives on the title row, pushed right by
+   margin-left:auto. The .len-tabs bottom margin belongs to in-flow stacks;
+   inside the header row it must not inflate it. */
+.view-head .cmp-scen-switch {
+  margin-left: auto;
+  margin-bottom: 0;
 }
 
 /* ============================== Providers ============================== */
@@ -1442,8 +1572,6 @@ bold label */
   display: flex;
   flex-direction: column;
   gap: 9px;
-  max-height: calc(100vh - 250px);
-  overflow-y: auto;
   padding-right: 4px;
 }
 
@@ -2361,12 +2489,14 @@ bold label */
 }
 
 /* ============================== Footer ============================== */
+/* Flex-none item of the app shell: always visible at the bottom of the 100vh
+   column, no fixed positioning needed. Column alignment via symmetric padding
+   so the stats line up with the 1460px content column. */
 .footer {
-  position: relative;
-  z-index: 1;
-  max-width: 1460px;
-  margin: 0 auto;
-  padding: 14px 20px 26px;
+  flex: none;
+  background: var(--nav-glass);
+  backdrop-filter: blur(14px);
+  padding: 12px max(20px, calc((100vw - 1460px) / 2 + 20px));
   display: flex;
   align-items: center;
   gap: 14px;
@@ -2382,28 +2512,43 @@ bold label */
 
 /* ============================== Responsive ============================== */
 @media (max-width: 1180px) {
-  .bench-grid {
+  .bench-grid,
+  .results-grid {
     grid-template-columns: 1fr;
+  }
+
+  /* Narrow screens collapse the shell's internal scrolling into one normal
+     page scroll: the view scrolls, the rail unsticks, cards spread. */
+  .view {
+    overflow-y: auto;
+  }
+
+  .view > * {
+    flex: none;
+    overflow: visible;
+  }
+
+  .view > * > :not(.view-head) {
+    flex: none;
+    overflow: visible;
   }
 
   .side-col {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    align-items: start;
+    position: static;
   }
 
-  .results-grid {
-    grid-template-columns: 1fr;
+  .side-col > .el-card {
+    max-height: none;
+  }
+
+  .side-col > .el-card > .el-card__body {
+    overflow: visible;
   }
 
   /* Narrow screens stack the sidebar above the details; the folded rail is
      meaningless there, so the collapse class becomes a no-op. */
   .results-grid.side-collapsed {
     grid-template-columns: 1fr;
-  }
-
-  .runs-list {
-    max-height: 320px;
   }
 
   .sum-tiles {

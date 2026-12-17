@@ -26,17 +26,11 @@
           </el-button>
         </el-tooltip>
         <el-tooltip :content="recordsRun?.name || '测试运行'" placement="top">
-          <span
-            class="dim"
-            style="
-              font-size: 11.5px;
-              overflow: hidden;
-              text-overflow: ellipsis;
-              white-space: nowrap;
-              max-width: 280px;
-            "
-          >
-            {{ recordsRun?.name || '测试运行' }}
+          <!-- Long model IDs ellipsize first; the trailing timestamp half is
+               flex-none so it never truncates. -->
+          <span class="dim run-name" style="font-size: 11.5px">
+            <span class="run-name-id">{{ runNameParts.id }}</span>
+            <span v-if="runNameParts.time" class="run-name-time">{{ runNameParts.time }}</span>
           </span>
         </el-tooltip>
         <span class="spacer"></span>
@@ -150,6 +144,15 @@ const recordsRun = computed<any>(() => {
   // active and not persisted, so they still fall through to history.
   const liveAlive = !!lr && (props.live.active || props.runs.some((r) => r.id === lr.id))
   return (liveAlive ? lr : null) || (props.live.active ? null : props.runs[0]) || null
+})
+
+// Split the run name at the “•” separator so the model-ID half can ellipsize
+// while the timestamp half stays fully visible.
+const runNameParts = computed(() => {
+  const n = recordsRun.value?.name || '测试运行'
+  const i = Math.max(n.indexOf('·'), n.indexOf('•'))
+  if (i === -1) return { id: n, time: '' }
+  return { id: n.slice(0, i).trim(), time: '·' + n.slice(i + 1) }
 })
 
 /** Tiers under a live re-measure: their row ↻ renders as a spinner and stays

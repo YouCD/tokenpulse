@@ -71,7 +71,11 @@
           </el-select>
         </div>
 
-        <div v-if="!currentProviderModels.length" class="hint">
+        <!-- Only once a provider has RESOLVED with an empty model list: while
+             the provider fetch is in flight (first open) currentProvider is
+             undefined and this row would inflate the card past the rail's
+             max-height, flashing a scrollbar for the first paint. -->
+        <div v-if="currentProvider && !currentProviderModels.length" class="hint">
           <el-icon><InfoFilled /></el-icon>
           尚未加载模型列表，可直接输入模型 ID
           <el-button

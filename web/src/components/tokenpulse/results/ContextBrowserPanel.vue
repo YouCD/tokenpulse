@@ -7,6 +7,14 @@
           <div class="p-kicker">Context Browser</div>
           <div class="p-title">按上下文长度浏览</div>
         </div>
+        <!-- Same layout as the bench records header: model ID ellipsizes when
+             long, trailing timestamp stays intact. -->
+        <el-tooltip :content="props.run?.name || ''" placement="top">
+          <span class="dim run-name" style="font-size: 11.5px">
+            <span class="run-name-id">{{ runNameParts.id }}</span>
+            <span v-if="runNameParts.time" class="run-name-time">{{ runNameParts.time }}</span>
+          </span>
+        </el-tooltip>
         <span class="spacer"></span>
         <el-button size="small" :loading="sharing" @click="sharePanel">
           <el-icon><Share /></el-icon>
@@ -111,6 +119,15 @@ const props = defineProps<{
   run: Run
   ui: any
 }>()
+
+// Split the run name at the “·” separator so the model-ID half can ellipsize
+// while the timestamp half stays fully visible (same as the bench records).
+const runNameParts = computed(() => {
+  const n = props.run?.name || ''
+  const i = Math.max(n.indexOf('·'), n.indexOf('•'))
+  if (i === -1) return { id: n, time: '' }
+  return { id: n.slice(0, i).trim(), time: '·' + n.slice(i + 1) }
+})
 
 defineEmits<{
   'row-click': [Row]

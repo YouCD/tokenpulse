@@ -5,13 +5,10 @@
         <div class="view-title">对比<em>实验室</em></div>
         <div class="view-sub">多组数据同屏对比 · 指标切换 · 差异高亮 · 预设组合</div>
       </div>
-    </div>
-
-    <div class="compare-grid">
-      <!-- Scenario switch: sits above the picker because it filters two things
-           — the picker's run chips (only runs with data for the selected
-           scenario) and the chart/tables (one scenario per column). Default
-           开发; no 全部 pill: a comparison is always read per scenario. -->
+      <!-- Scenario switch lives on the title row, right-aligned: it filters the
+           picker's run chips and the chart/tables below (one scenario per
+           column). Default 开发; no 全部 pill: a comparison is always read per
+           scenario. -->
       <div v-if="multiScenarioSwitch" class="len-tabs cmp-scen-switch">
         <el-button v-for="sc in cmpScenarios" :key="sc" size="small" @click="scenarioFilter = sc">
           <div class="len-tab" :class="{ on: scenarioFilter === sc }">
@@ -19,7 +16,9 @@
           </div>
         </el-button>
       </div>
+    </div>
 
+    <div class="compare-grid">
       <ComparePicker :runs="props.runs" :ui="props.ui" :scenario="scenarioFilter" />
 
       <template v-if="compareRuns.length">

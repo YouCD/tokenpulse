@@ -43,7 +43,11 @@ body {
   font-family: var(--sans);
   font-size: 14px;
   line-height: 1.6;
-  overflow-x: hidden;
+  /* clip, NOT hidden: hidden turns body into a scroll container whose
+     scrollport never scrolls internally, silently disabling every
+     position:sticky in the app. This rule sits after the tokenpulse.css
+     @import, so it wins source order — both copies must say clip. */
+  overflow-x: clip;
   min-height: 100vh;
 }
 
