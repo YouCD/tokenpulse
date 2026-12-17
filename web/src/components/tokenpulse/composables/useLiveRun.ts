@@ -263,7 +263,14 @@ export function useLiveRun() {
           // Run.config format (lengths/repeats/maxTokens) so the progress bar works.
           const cfg = live.value.config || {}
           live.value.run = {
-            id: String(Date.now()),
+            // The BACKEND run id, not a local Date.now() placeholder: the
+            // forensic-artifact endpoints (request-payload / request-response)
+            // key on it, and the drawer is reachable from this panel while the
+            // run is still executing — a local id matches neither the server's
+            // runners map (keyed by the real id) nor the database (rows land
+            // only at settle), so every download 404'd mid-run. runId is the
+            // subscription's own parameter, always the backend id here.
+            id: runId,
             name: '测速运行',
             providerKind: 'openai',
             color: '#22d3ee',
