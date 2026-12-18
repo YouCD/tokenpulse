@@ -1,5 +1,5 @@
 <template>
-  <el-card class="panel chart-panel" shadow="never">
+  <el-card ref="chartCardRef" class="panel chart-panel" shadow="never">
     <template #header>
       <div class="p-head">
         <el-icon><TrendCharts /></el-icon>
@@ -13,11 +13,17 @@
           size="small"
           @update:model-value="(v: any) => $emit('update:metric', v)"
         >
-          <el-radio-button value="decTps">Decode 速度</el-radio-button>
+          <el-radio-button value="decTps">Decode</el-radio-button>
           <el-radio-button value="ttft">TTFT</el-radio-button>
-          <el-radio-button value="pfillTps">Prefill 速度</el-radio-button>
+          <el-radio-button value="pfillTps">Prefill</el-radio-button>
           <el-radio-button value="total">总耗时</el-radio-button>
         </el-radio-group>
+        <!-- Per-card share: PNGs this card alone (same contract as the
+             results view's 分享). -->
+        <el-button size="small" :loading="sharing" @click="shareCard">
+          <el-icon><Share /></el-icon>
+          分享
+        </el-button>
       </div>
     </template>
     <!-- Grouped HTML legend: ECharts' built-in legend is a flat series list,
@@ -53,7 +59,8 @@
 // via the header radio group. Owns the chart instance lifecycle and theme
 // redraw; series data comes from the shared compareData derivations.
 import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
-import { TrendCharts } from '@element-plus/icons-vue'
+import { TrendCharts, Share } from '@element-plus/icons-vue'
+import { useShareShot } from '../composables/useShareShot'
 import { cssVar, chartTooltipStyle } from '../../../theme'
 import { formatLength, formatStampShort, scenarioShort } from '../format'
 import { METRICS, type CmpEntry } from './compareData'
@@ -66,6 +73,19 @@ const props = defineProps<{
 defineEmits<{
   'update:metric': [string]
 }>()
+
+// Per-card share (user's pick): this card alone, same contract as the
+// results view's ContextBrowserPanel 分享 button.
+const chartCardRef = ref<any>()
+const { sharing, shareShot } = useShareShot()
+function shareCard() {
+  const metric = METRICS[props.metric]?.label || props.metric
+  shareShot(
+    chartCardRef.value?.$el,
+    `tokenpulse-对比折线图-${metric}.png`,
+    'TokenPulse · 对比折线图',
+  )
+}
 
 const cmpChart = ref<HTMLElement>()
 let cmpInst: any = null
@@ -350,11 +370,23 @@ watch(
 }
 
 /* ===== Grouped HTML legend (replaces the flat ECharts legend) ===== */
+/* Two legend groups per row (user's pick): the vertical list used to burn a
+   screen row per run; a 2-col grid halves its height. */
 .cmp-legend {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+  display: grid;
+  /* Content-sized columns packed to the left (user's pick): 1fr columns
+     stretched the second entry to the middle of the card, leaving a big
+     empty gutter between the two legend columns. */
+  grid-template-columns: repeat(2, auto);
+  justify-content: start;
+  gap: 6px 48px;
   margin-bottom: 10px;
+}
+
+@media (max-width: 720px) {
+  .cmp-legend {
+    grid-template-columns: 1fr;
+  }
 }
 
 .cmp-legend-group {

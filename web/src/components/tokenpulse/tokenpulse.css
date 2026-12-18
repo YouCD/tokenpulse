@@ -2190,6 +2190,41 @@ bold label */
 
 .picker-panel {
   margin-bottom: 16px;
+  /* Fixed height with internal scrolling (user's pick): with dozens of runs
+     the card used to stretch to the length of the page and push the chart
+     and tables below the fold. The card header stays put; the body
+     (presets + chip groups) scrolls inside. Tooltips teleport to body, so
+     the scroll container never clips them. */
+  height: 460px;
+  display: flex;
+  flex-direction: column;
+}
+
+.picker-panel > .el-card__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line2) transparent;
+}
+
+.picker-panel > .el-card__body::-webkit-scrollbar {
+  width: 10px;
+}
+
+.picker-panel > .el-card__body::-webkit-scrollbar-thumb {
+  background: var(--line2);
+  border-radius: 5px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+/* Preset row lives in the card header (above the scrollable body), so the
+   header/body seam is a plain border — no sticky background needed. */
+.picker-panel .preset-row {
+  margin-bottom: 0;
+  padding-bottom: 0;
+  border-bottom: none;
 }
 
 .preset-row {
@@ -2303,10 +2338,13 @@ bold label */
   align-items: center;
   justify-content: flex-start;
   gap: 8px;
-  /* EP pins small buttons to height:24px — the two-row chip body (32px)
-     overflowed the pill and the stamp rendered outside its border. */
-  height: auto;
+  /* EP pins small buttons to height:24px — the chip body overflows the pill
+     unless we set our own height. Fixed height keeps the grid rows uniform
+     whether or not the run carries tag pills (user's pick); rows stack from
+     the top, leaving even air below rather than shifting content around. */
+  height: 70px;
   line-height: 1.35;
+  overflow: hidden;
   /* Full column width: the chip used to shrink-to-fit, which starved the
      model id whenever the stamp was long enough to matter. */
   width: 100%;
@@ -2348,11 +2386,15 @@ bold label */
 }
 
 /* Note tooltip keeps the note's own formatting: pre-line preserves the
-   newlines the user typed (white-space is inherited into the content). */
+   newlines the user typed (white-space is inherited into the content).
+   pointer-events:none so the popper never eats wheel gestures — with the
+   tooltip open over a chip, the wheel used to land on the popper (which has
+   no scrollable ancestor) and the panel stopped scrolling. */
 .cmp-chip-pop {
   white-space: pre-line;
   line-height: 1.5;
   max-width: 340px;
+  pointer-events: none;
 }
 
 /* EP wraps button content in an extra <span>; left inline it swallows the
@@ -2366,9 +2408,11 @@ bold label */
   min-width: 0;
 }
 
-/* Two-row chip body (user's pick): the picker's grid column is ~231px, too
+/* Multi-row chip body (user's pick): the picker's grid column is ~231px, too
    narrow for model + full stamp on one row — stacking keeps both legible
-   without truncating either in practice. */
+   without truncating either in practice. The tag line (标签 info), when the
+   run carries attributes, stacks in the middle slot; the note (备注) stays in
+   the hover tooltip. */
 .cc-body {
   display: flex;
   flex-direction: column;
@@ -2376,6 +2420,14 @@ bold label */
   min-width: 0;
   flex: 1 1 auto;
   line-height: 1.35;
+}
+
+/* Inside the fixed-height chip the tag row must not wrap onto a fourth
+   line; excess pills clip (the sidebar keeps the wrapping variant). */
+.cmp-chip .rc2-metas {
+  flex-wrap: nowrap;
+  overflow: hidden;
+  max-width: 100%;
 }
 
 .cc-body > * {
@@ -2391,6 +2443,8 @@ bold label */
   font-weight: 500;
 }
 
+/* Stamp stays left-aligned under the model id (user reverted the
+   right-align experiment). */
 .cc-ts {
   font-family: var(--mono);
   font-size: 11.5px;
@@ -2672,7 +2726,11 @@ table.pivot th {
   font-family: var(--mono);
   font-size: 10px;
   font-weight: 600;
-  text-align: right;
+  /* Centered column headers (user's pick) across both pivots. */
+  text-align: center;
+  /* Wrapped two-line headers (Prefill / tok/s) next to single-line ones
+     (TTFT s) read ragged unless every cell centers vertically. */
+  vertical-align: middle;
   padding: 9px 12px;
   white-space: nowrap;
   overflow: hidden;
@@ -2681,14 +2739,15 @@ table.pivot th {
 }
 
 table.pivot th:first-child {
-  text-align: left;
   color: var(--dim);
   max-width: 200px;
 }
 
 table.pivot td {
   padding: 9px 12px;
-  text-align: right;
+  /* Values center under the centered headers (user's pick); the first
+     column keeps its left-aligned run label via the first-child rule. */
+  text-align: center;
   border-top: 1px solid var(--soft-line);
   font-family: var(--mono);
 }
@@ -2758,6 +2817,14 @@ table.pivot tbody tr:hover td {
   margin-left: 4px;
 }
 
+/* Only the tok/s headers wrap the unit onto its own line (user's pick):
+   “Prefill tok/s” is long enough to stretch the table, while short units
+   (s / % / tok) stay on one line. */
+table.pivot th.u-block .pv-unit {
+  display: block;
+  margin-left: 0;
+}
+
 .pv-v {
   font-weight: 600;
 }
@@ -2768,16 +2835,6 @@ table.pivot td.best {
 
 table.pivot td.best .pv-v {
   color: var(--green);
-}
-
-.pv-badge {
-  margin-left: 6px;
-  font-size: 9px;
-  color: var(--green);
-  border: 1px solid rgba(52, 211, 153, 0.4);
-  border-radius: 4px;
-  padding: 1px 5px;
-  white-space: nowrap;
 }
 
 table.pivot tr.avg td {

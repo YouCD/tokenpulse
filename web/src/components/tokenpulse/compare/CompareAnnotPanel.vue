@@ -22,12 +22,7 @@
           <span class="pv-dot" :style="{ background: run.color }"></span>
           <b>{{ run.name }}</b>
         </div>
-        <div class="annot-row">
-          <span class="meta-l">模型 ID</span>
-          <span class="annot-val mono">{{ run.modelId || '—' }}</span>
-        </div>
         <div class="annot-row annot-row-stack">
-          <span class="meta-l">备注</span>
           <span class="annot-val annot-note">{{ run.note || '—' }}</span>
         </div>
       </div>

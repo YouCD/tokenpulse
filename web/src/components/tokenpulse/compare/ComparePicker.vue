@@ -10,32 +10,33 @@
         <span class="spacer"></span>
         <span class="dim" style="font-size: 11px">最多 8 组</span>
       </div>
-    </template>
-
-    <!-- Presets -->
-    <div class="preset-row">
-      <span class="dim" style="font-size: 11px">预设组合:</span>
-      <el-button
-        v-for="preset in props.ui.presets"
-        :key="preset.id"
-        size="small"
-        class="preset"
-        @click="applyPreset(preset)"
-      >
-        {{ preset.name }}
-        <el-icon class="px" @click.stop="removePreset(preset.id)"><CircleClose /></el-icon>
-      </el-button>
-      <el-button size="small" @click="savePreset">
-        <el-icon><Plus /></el-icon>
-        保存当前组合
-      </el-button>
-      <!-- 属性筛选入口：与结果侧栏共享全局 ui.metaFilters，
-           没有属性时组件自隐藏，预设行不留空位。 -->
-      <span class="spacer"></span>
-      <div class="cmp-metafilter">
-        <MetaFilterCascader />
+      <!-- Presets live in the card header, pinned above the scrollable chip
+           grid: the header never moves while the body scrolls, so there is no
+           sticky seam between the two. -->
+      <div class="preset-row">
+        <span class="dim" style="font-size: 11px">预设组合:</span>
+        <el-button
+          v-for="preset in props.ui.presets"
+          :key="preset.id"
+          size="small"
+          class="preset"
+          @click="applyPreset(preset)"
+        >
+          {{ preset.name }}
+          <el-icon class="px" @click.stop="removePreset(preset.id)"><CircleClose /></el-icon>
+        </el-button>
+        <el-button size="small" @click="savePreset">
+          <el-icon><Plus /></el-icon>
+          保存当前组合
+        </el-button>
+        <!-- 属性筛选入口：与结果侧栏共享全局 ui.metaFilters，
+             没有属性时组件自隐藏，预设行不留空位。 -->
+        <span class="spacer"></span>
+        <div class="cmp-metafilter">
+          <MetaFilterCascader />
+        </div>
       </div>
-    </div>
+    </template>
 
     <!-- Run Chips -->
     <div v-if="props.runs.length" class="cmp-groups">
@@ -49,26 +50,58 @@
         </div>
         <el-row v-show="!collapsedGroups[g.key]" class="cmp-picker" :gutter="14">
           <el-col v-for="run in g.runs" :key="run.id" :xs="24" :sm="8" :md="8" :lg="8">
-            <el-tooltip :content="tooltipOf(run)" placement="top" popper-class="cmp-chip-pop">
-              <el-button
-                size="small"
-                class="cmp-chip"
-                :class="{ 'is-active': props.ui.compareIds.includes(run.id) }"
-                :style="{ '--c': run.color }"
-                @click="toggleCompare(run.id)"
+              <el-tooltip
+                :content="noteOf(run)"
+                :disabled="!noteOf(run)"
+                placement="top"
+                popper-class="cmp-chip-pop"
               >
-                <span class="cc-dot" :style="{ background: run.color }"></span>
-                <!-- Model truncates, timestamp never does: the chip used to
-                     ellipsize the combined "model · stamp" string, which cut
-                     the stamp mid-digits ("00:0…") — the one part of the
-                     label that identifies the run. -->
-                <span class="cc-body">
-                  <span class="cc-model">{{ run.modelId }}</span>
-                  <span class="cc-ts">{{ formatStamp(run.createdAt) }}</span>
-                </span>
-                <el-icon v-if="props.ui.compareIds.includes(run.id)"><CircleClose /></el-icon>
-              </el-button>
-            </el-tooltip>
+                <el-button
+                  size="small"
+                  class="cmp-chip"
+                  :class="{ 'is-active': props.ui.compareIds.includes(run.id) }"
+                  :style="{ '--c': run.color }"
+                  @click="toggleCompare(run.id)"
+                >
+                  <span class="cc-dot" :style="{ background: run.color }"></span>
+                  <!-- Model truncates, timestamp never does: the chip used to
+                       ellipsize the combined "model · stamp" string, which cut
+                       the stamp mid-digits ("00:0…") — the one part of the
+                       label that identifies the run. The tag pills (标签 info,
+                       kv attributes) stack in the middle slot between them in
+                       the exact same shape the results sidebar uses (.rc2-metas
+                       + el-tag success, 2 shown + rest collapsed); the note
+                       (备注) lives in the hover tooltip. -->
+                  <span class="cc-body">
+                    <span class="cc-model">{{ run.modelId }}</span>
+                    <div v-if="metaChipsOf(run).shown.length" class="rc2-metas">
+                      <!-- popper-class carries pointer-events:none (see
+                           .cmp-chip-pop): an open tag tooltip would otherwise
+                           sit under the cursor and eat wheel gestures, freezing
+                           the panel's scroll. -->
+                      <el-tooltip
+                        v-for="m in metaChipsOf(run).shown"
+                        :key="m.key"
+                        :content="`${m.key}: ${m.value}`"
+                        placement="top"
+                        popper-class="cmp-chip-pop"
+                      >
+                        <el-tag size="small" type="success"> {{ m.key }}:{{ m.value }} </el-tag>
+                      </el-tooltip>
+                      <el-tooltip
+                        v-if="metaChipsOf(run).rest"
+                        :content="metaChipsOf(run).restText"
+                        placement="top"
+                        popper-class="cmp-chip-pop"
+                      >
+                        <el-tag size="small" type="success">+{{ metaChipsOf(run).rest }}</el-tag>
+                      </el-tooltip>
+                    </div>
+                    <span class="cc-ts">{{ formatStamp(run.createdAt) }}</span>
+                  </span>
+                  <el-icon v-if="props.ui.compareIds.includes(run.id)"><CircleClose /></el-icon>
+                </el-button>
+              </el-tooltip>
           </el-col>
         </el-row>
       </div>
@@ -87,21 +120,31 @@
 import { reactive, computed } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Switch, Plus, CircleClose, ArrowRight } from '@element-plus/icons-vue'
-import { formatStamp, metaLine } from '../format'
+import { formatStamp } from '../format'
 import { useTokenPulseStore, type Run } from '../store'
 import MetaFilterCascader from '../common/MetaFilterCascader.vue'
 
 const store = useTokenPulseStore()
 
-/** Chip tooltip: the run's note (备注) — the one field that tells two
- *  same-model runs apart at a glance — plus the free-form kv attributes
- *  (engine/gpu …) on their own line, since the chip face only carries
- *  model + stamp. Falls back to the timestamp when no note, never empty. */
-function tooltipOf(run: Run): string {
-  const lines = [(run.note || '').trim() || formatStamp(run.createdAt)]
-  const m = metaLine(run.meta)
-  if (m) lines.push(m)
-  return lines.join('\n')
+/** The run's note (备注), trimmed. Rendered in the hover tooltip only — no
+ *  time/date line, no tags — so a long note can be read without crowding the
+ *  chip face. */
+function noteOf(run: Run): string {
+  return (run.note || '').trim()
+}
+
+/** Tag pills on the chip's middle slot: at most 2 rendered directly, the
+ *  rest collapsed into a +N chip — same recipe as the results sidebar's
+ *  .rc2-metas row, so attributes read identically in both views. */
+function metaChipsOf(run: Run) {
+  const entries = Object.entries(run.meta || {})
+  const shown = entries.slice(0, 2).map(([key, value]) => ({ key, value }))
+  const rest = entries.slice(2)
+  return {
+    shown,
+    rest: rest.length,
+    restText: rest.map(([k, v]) => `${k}:${v}`).join('、'),
+  }
 }
 
 const props = defineProps<{
@@ -134,13 +177,19 @@ function runHasScenario(run: Run): boolean {
 
 const orderedGroups = computed<ChipGroup[]>(() => {
   const gs = [...store.groups].sort((a, b) => a.name.localeCompare(b.name, 'zh'))
+  // Selected (compared) runs float to the front of each section (user's
+  // pick): the active comparison set stays visible without scrolling, while
+  // the rest keeps its natural newest-first order (sort is stable).
+  const sel = new Set<string>(props.ui.compareIds)
+  const selectedFirst = (runs: Run[]) =>
+    runs.slice().sort((a, b) => (sel.has(b.id) ? 1 : 0) - (sel.has(a.id) ? 1 : 0))
   const out: ChipGroup[] = []
   for (const g of gs) {
-    const runs = props.runs.filter((r) => g.runIds.includes(r.id) && runHasScenario(r))
+    const runs = selectedFirst(props.runs.filter((r) => g.runIds.includes(r.id) && runHasScenario(r)))
     if (runs.length) out.push({ key: g.id, name: g.name, runs })
   }
   const grouped = new Set<string>(gs.flatMap((g) => g.runIds))
-  const rest = props.runs.filter((r) => !grouped.has(r.id) && runHasScenario(r))
+  const rest = selectedFirst(props.runs.filter((r) => !grouped.has(r.id) && runHasScenario(r)))
   if (rest.length) out.push({ key: '__none__', name: '未分组', runs: rest })
   return out
 })

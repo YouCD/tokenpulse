@@ -29,12 +29,12 @@ export const METRICS: Record<
 > = {
   ttft: { label: 'TTFT', unit: '', better: 'low', fmt: (v: number) => formatDuration(v) },
   pfillTps: {
-    label: 'Prefill 速度',
+    label: 'Prefill',
     unit: 'tok/s',
     better: 'high',
     fmt: (v: number) => formatTps(v),
   },
-  decTps: { label: 'Decode 速度', unit: 'tok/s', better: 'high', fmt: (v: number) => formatTps(v) },
+  decTps: { label: 'Decode', unit: 'tok/s', better: 'high', fmt: (v: number) => formatTps(v) },
   dec: { label: 'Decode 耗时', unit: '', better: 'low', fmt: (v: number) => formatDuration(v) },
   out: { label: '输出 Tokens', unit: 'tok', better: 'none', fmt: (v: number) => formatInt(v) },
   total: { label: '总耗时', unit: '', better: 'low', fmt: (v: number) => formatDuration(v) },
@@ -85,18 +85,35 @@ export function overallOf(rows: Row[]) {
   }
 }
 
-export type Cell = { entry: CmpEntry; v: number | null; text: string; best?: boolean }
-
-export interface OverallRow {
+export interface OverallCell {
   key: string
-  label: string
-  unit: string
-  color: string
-  better: 'high' | 'low' | 'none'
-  cells: Cell[]
+  v: number | null
+  text: string
+  best?: boolean
 }
 
-export function buildOverallTable(entries: CmpEntry[]): OverallRow[] {
+export interface OverallRow {
+  entry: CmpEntry
+  cells: OverallCell[]
+}
+
+export interface OverallPivot {
+  /** Metric definitions forming the columns (label/unit/color/better). */
+  defs: Array<{
+    key: string
+    label: string
+    unit: string
+    color: string
+    better: 'high' | 'low' | 'none'
+  }>
+  rows: OverallRow[]
+}
+
+/** Overall-metrics pivot, transposed against the old layout (user's pick):
+ *  one row per run, one column per metric. Best highlighting runs down each
+ *  metric column across the runs — same "best for this metric" semantics as
+ *  before, now vertical. */
+export function buildOverallPivot(entries: CmpEntry[]): OverallPivot {
   const defs: Array<{
     key: string
     label: string
@@ -109,7 +126,7 @@ export function buildOverallTable(entries: CmpEntry[]): OverallRow[] {
     {
       key: 'ttft',
       label: 'TTFT',
-      unit: 's',
+      unit: '',
       color: 'var(--amber)',
       better: 'low',
       fmt: (v) => formatDuration(v),
@@ -117,7 +134,7 @@ export function buildOverallTable(entries: CmpEntry[]): OverallRow[] {
     },
     {
       key: 'pfillTps',
-      label: 'Prefill 速度',
+      label: 'Prefill',
       unit: 'tok/s',
       color: 'var(--magenta)',
       better: 'high',
@@ -126,7 +143,7 @@ export function buildOverallTable(entries: CmpEntry[]): OverallRow[] {
     },
     {
       key: 'decTps',
-      label: 'Decode 速度',
+      label: 'Decode',
       unit: 'tok/s',
       color: 'var(--green)',
       better: 'high',
@@ -136,25 +153,16 @@ export function buildOverallTable(entries: CmpEntry[]): OverallRow[] {
     {
       key: 'dec',
       label: 'Decode 耗时',
-      unit: 's',
+      unit: '',
       color: 'var(--blue)',
       better: 'low',
       fmt: (v) => formatDuration(v),
       get: (o) => o.dec,
     },
     {
-      key: 'out',
-      label: '输出 Tokens',
-      unit: 'tok',
-      color: 'var(--cyan)',
-      better: 'none',
-      fmt: formatInt,
-      get: (o) => o.out,
-    },
-    {
       key: 'total',
       label: '总耗时',
-      unit: 's',
+      unit: '',
       color: 'var(--amber)',
       better: 'low',
       fmt: (v) => formatDuration(v),
@@ -163,7 +171,7 @@ export function buildOverallTable(entries: CmpEntry[]): OverallRow[] {
     {
       key: 'okRate',
       label: '成功率',
-      unit: '%',
+      unit: '',
       color: 'var(--green)',
       better: 'high',
       fmt: (v) => v.toFixed(1) + '%',
@@ -178,53 +186,88 @@ export function buildOverallTable(entries: CmpEntry[]): OverallRow[] {
       fmt: () => '',
       get: () => null,
     },
+    {
+      key: 'out',
+      label: '输出',
+      unit: '',
+      color: 'var(--cyan)',
+      better: 'none',
+      fmt: formatInt,
+      get: (o) => o.out,
+    },
   ]
-  return defs.map((d) => {
-    const cells: Cell[] = entries.map((entry) => {
-      const o = overallOf(entry.rows)
-      if (d.key === 'okText') return { entry, v: null, text: o.okText }
+  const rows: OverallRow[] = entries.map((entry) => {
+    const o = overallOf(entry.rows)
+    const cells: OverallCell[] = defs.map((d) => {
+      if (d.key === 'okText') return { key: d.key, v: null, text: o.okText }
       const v = d.get(o)
-      return { entry, v, text: v == null ? '—' : d.fmt(v) }
+      return { key: d.key, v, text: v == null ? '—' : d.fmt(v) }
     })
-    let best: number | null = null
-    if (d.better !== 'none') {
-      const vals = cells.map((c) => c.v).filter((v): v is number => v != null)
-      if (vals.length) best = d.better === 'high' ? Math.max(...vals) : Math.min(...vals)
-    }
-    if (best != null)
-      cells.forEach((c) => {
-        c.best = c.v !== null && Math.abs(c.v - best!) < 1e-9
-      })
-    return { ...d, cells }
+    return { entry, cells }
   })
+  defs.forEach((d, di) => {
+    if (d.better === 'none') return
+    const vals = rows.map((r) => r.cells[di].v).filter((v): v is number => v != null)
+    if (!vals.length) return
+    const best = d.better === 'high' ? Math.max(...vals) : Math.min(...vals)
+    rows.forEach((r) => {
+      const c = r.cells[di]
+      c.best = c.v !== null && Math.abs(c.v - best) < 1e-9
+    })
+  })
+  return {
+    defs: defs.map(({ key, label, unit, color, better }) => ({ key, label, unit, color, better })),
+    rows,
+  }
+}
+
+export interface LengthCell {
+  len: number | null
+  v: number | null
+  text: string
+  best?: boolean
 }
 
 export interface LengthRow {
-  len: number | null
-  cells: Cell[]
+  entry: CmpEntry
+  cells: LengthCell[]
 }
 
-export function buildLengthTable(entries: CmpEntry[], metric: string): LengthRow[] {
+export interface LengthPivot {
+  /** Context lengths forming the columns, sorted ascending; the trailing
+   *  平均 column (len === null) is implicit in every row's last cell. */
+  lens: number[]
+  rows: LengthRow[]
+}
+
+/** Per-length pivot, transposed against the old layout (user's pick): one
+ *  row per run, one column per context length plus a trailing 平均 column.
+ *  Best highlighting runs down each length column across the runs — same
+ *  "best for this length" semantics as before, now vertical. */
+export function buildLengthPivot(entries: CmpEntry[], metric: string): LengthPivot {
   const lens = [...new Set(entries.flatMap((e) => e.rows.map((x) => x.len)))].sort((a, b) => a - b)
-  const build = (len: number | null): LengthRow => {
-    const cells: Cell[] = entries.map((entry) => {
+  const cols: Array<number | null> = [...lens, null]
+  const better = metric === 'ttft' || metric === 'total' ? 'low' : 'high'
+  const rows: LengthRow[] = entries.map((entry) => {
+    const cells: LengthCell[] = cols.map((len) => {
       // Filtered within one scenario's rows, so a split run's 写作 and 开发
       // rows can never land in the same cell.
-      const rows = entry.rows.filter((r) => r.ok && (len == null || r.len === len))
-      if (!rows.length) return { entry, v: null, text: '—' }
-      const v = rows.reduce((s, r) => s + (r as any)[metric], 0) / rows.length
+      const rs = entry.rows.filter((r) => r.ok && (len == null || r.len === len))
+      if (!rs.length) return { len, v: null, text: '—' }
+      const v = rs.reduce((s, r) => s + (r as any)[metric], 0) / rs.length
       const text = metric === 'ttft' || metric === 'total' ? (v / 1000).toFixed(2) : formatTps(v)
-      return { entry, v, text }
+      return { len, v, text }
     })
-    const better = metric === 'ttft' || metric === 'total' ? 'low' : 'high'
-    let best: number | null = null
-    const vals = cells.map((c) => c.v).filter((v): v is number => v != null)
-    if (vals.length) best = better === 'high' ? Math.max(...vals) : Math.min(...vals)
-    if (best != null)
-      cells.forEach((c) => {
-        c.best = c.v !== null && Math.abs(c.v - best!) < 1e-9
-      })
-    return { len, cells }
-  }
-  return [...lens.map(build), build(null)]
+    return { entry, cells }
+  })
+  cols.forEach((_len, ci) => {
+    const vals = rows.map((r) => r.cells[ci].v).filter((v): v is number => v != null)
+    if (!vals.length) return
+    const best = better === 'high' ? Math.max(...vals) : Math.min(...vals)
+    rows.forEach((r) => {
+      const c = r.cells[ci]
+      c.best = c.v !== null && Math.abs(c.v - best) < 1e-9
+    })
+  })
+  return { lens, rows }
 }
