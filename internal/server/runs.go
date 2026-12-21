@@ -347,17 +347,17 @@ func (s *Server) handleStartRun(c *gin.Context) {
 		return
 	}
 
-	// Validate gateway_url is not empty
-	if cfg.GatewayURL == "" {
+	// Validate base_url is not empty
+	if cfg.BaseURL == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Gateway URL is required"})
 		return
 	}
 
-	// NOTE: Duplicate check removed to allow repeated test runs with the same gateway_url
+	// NOTE: Duplicate check removed to allow repeated test runs with the same base_url
 	// If duplicate prevention is needed in the future, consider adding:
 	// - Time-based window (e.g., prevent runs within 5 minutes)
 	// - User confirmation dialog in frontend
-	// - Version/timestamp in gateway_url
+	// - Version/timestamp in base_url
 
 	runID := s.startRun(cfg)
 

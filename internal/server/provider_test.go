@@ -102,7 +102,7 @@ func TestProviderDuplicateURLValidation(t *testing.T) {
 		"repeats":       1,
 		"maxTokens":     512,
 		"temperature":   0.7,
-		"gateway_url":   "http://192.168.110.15:8000",
+		"base_url":      "http://192.168.110.15:8000",
 		"api_key":       "test-key",
 	}
 
@@ -132,7 +132,7 @@ func TestProviderDuplicateURLValidation(t *testing.T) {
 		"repeats":       1,
 		"maxTokens":     512,
 		"temperature":   0.7,
-		"gateway_url":   "http://192.168.110.15:8000", // Same as config1
+		"base_url":      "http://192.168.110.15:8000", // Same as config1
 		"api_key":       "test-key-2",
 	}
 
@@ -192,7 +192,7 @@ func TestStartRunRejectsUnknownScenario(t *testing.T) {
 				"repeats":       1,
 				"maxTokens":     16,
 				"temperature":   0.7,
-				"gateway_url":   "http://127.0.0.1:9/v1",
+				"base_url":      "http://127.0.0.1:9/v1",
 				"api_key":       "test-key",
 			})
 			if err != nil {
@@ -238,7 +238,7 @@ func TestProviderEmptyURLValidation(t *testing.T) {
 		"repeats":       1,
 		"maxTokens":     512,
 		"temperature":   0.7,
-		"gateway_url":   "", // Empty URL
+		"base_url":      "", // Empty URL
 		"api_key":       "test-key",
 	}
 
@@ -284,7 +284,7 @@ func TestProviderUniqueURLSuccess(t *testing.T) {
 		"repeats":       1,
 		"maxTokens":     512,
 		"temperature":   0.7,
-		"gateway_url":   "http://unique-url:8080", // Unique URL
+		"base_url":      "http://unique-url:8080", // Unique URL
 		"api_key":       "test-key",
 	}
 

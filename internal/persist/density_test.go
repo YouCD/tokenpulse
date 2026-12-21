@@ -1,4 +1,4 @@
-package server
+package persist
 
 import (
 	"sync"
@@ -28,7 +28,7 @@ func TestDensityStoreConcurrentAppend(t *testing.T) {
 	database.DB = db
 	defer func() { database.DB = old }()
 
-	store := densityStore{}
+	store := Store{}.DensityStore()
 	const per = 50
 	var wg sync.WaitGroup
 	for range 2 {

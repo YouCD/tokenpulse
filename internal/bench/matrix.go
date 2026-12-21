@@ -179,7 +179,7 @@ func NewMatrixRunner(cfg MatrixConfig, eventCh chan<- any, runID string) *Matrix
 	slices.Sort(cfg.Contexts)
 
 	client := NewBenchmarkClient(
-		cfg.GatewayURL,
+		cfg.BaseURL,
 		cfg.APIKey,
 		time.Duration(cfg.TimeoutS)*time.Second,
 	)

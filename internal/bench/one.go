@@ -142,12 +142,11 @@ func NewBenchmarkClient(baseURL, apiKey string, timeout time.Duration) *Benchmar
 // either way, but the cost of getting it right is zero.
 func benchTransport() *http.Transport {
 	return &http.Transport{
-		Proxy:                 http.ProxyFromEnvironment,
-		ForceAttemptHTTP2:     true,
+		Proxy:             http.ProxyFromEnvironment,
+		ForceAttemptHTTP2: true,
 		DialContext: (&net.Dialer{
 			Timeout:   30 * time.Second,
 			KeepAlive: 30 * time.Second,
-			DualStack: true,
 		}).DialContext,
 		MaxIdleConns:          256,
 		MaxIdleConnsPerHost:   256,

@@ -597,7 +597,7 @@ export function useLiveRun() {
         color: '',
         providerName: '实测',
         providerKind: 'openai',
-        baseUrl: cfg.gateway_url || '',
+        baseUrl: cfg.base_url || '',
         modelId: cfg.models?.[0] || '',
         backendModelId: cfg.models?.[0] || '',
         meta: {}, // 占位：重测 run 的属性以 hydrate/annotate 结果为准

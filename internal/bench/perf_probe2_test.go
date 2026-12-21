@@ -58,6 +58,7 @@ func BenchmarkCorpusFillerLarge(b *testing.B) {
 		_, _ = corpusFiller(corpus, 500000) // ~128K-token tier sizing
 	}
 }
+
 // TestCorpusSizeVsCaps checks whether the embedded corpus totals stay below
 // both LoadCorpus truncation caps (LedgerKey uses 4MB, loadCorpusMap 8MB):
 // if a scenario ever exceeds 4MB the two paths fingerprint DIFFERENT document

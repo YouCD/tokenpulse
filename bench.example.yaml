@@ -1,0 +1,51 @@
+# token-pulse bench 配置样例
+#
+# 用法：拷贝一份再填自己的值
+#   cp bench.example.yaml bench.local.yaml
+#   token-pulse bench --config ./bench.local.yaml
+#
+# 优先级（高 → 低）：命令行 flag > 本文件 > 内置默认。
+# api_key 例外：命令行 --api-key > 本文件 api_key > 环境变量 TOKENPULSE_API_KEY。
+# 未写的字段走内置默认（见下方注释），写了就覆盖默认。
+#
+# 固定不写：concurrencies（写死 [1]）、temperature（写死 0）、
+# cache、corpus_dir（不发送）——写进文件也会被忽略。
+
+# OpenAI 兼容网关地址（必填，含 /v1 后缀）
+base_url: http://127.0.0.1:8000/v1
+
+# 网关密钥；不写则用环境变量 TOKENPULSE_API_KEY
+api_key: sk-...
+
+# 待测模型（必填，可多个）
+models:
+  - Qwen3-32B
+
+# 测试场景：creative=写作、code=开发（默认两者都测）
+scenarios:
+  - creative
+  - code
+
+# 上下文档位（目标 prompt token 数，默认 4k–128k 六档）
+contexts:
+  - 4096
+  - 8192
+  - 16384
+  - 32768
+  - 65536
+  - 131072
+
+# 同一测点重复次数（默认 1）
+repeats: 1
+
+# 每请求输出上限（默认 1024）
+max_tokens: 1024
+
+# 回复模式：echo=模版续写（默认）、free=自由生成
+reply_mode: echo
+
+# 思考开关：auto=跟随服务端（默认）、enabled / disabled
+thinking: auto
+
+# 单请求 HTTP 超时（秒，默认 300）
+timeout_s: 300

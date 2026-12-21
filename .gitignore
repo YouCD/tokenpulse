@@ -5,3 +5,4 @@
 /.idea/
 /web/dist/
 /web/node_modules/
+/bench.local.yaml

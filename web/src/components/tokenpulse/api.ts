@@ -37,7 +37,7 @@ export interface ApiConfig {
   reply_mode: string
   corpus_dir?: string
   thinking?: string
-  gateway_url: string
+  base_url: string
   timeout_s: number
 }
 
@@ -157,7 +157,7 @@ export interface StartRunRequest {
   temperature: number
   reply_mode: string
   thinking: string
-  gateway_url: string
+  base_url: string
   api_key: string
   auto_recheck?: boolean
 }
@@ -605,7 +605,7 @@ export function convertStartRunRequest(sel: any, provider: any): StartRunRequest
     // corpus_dir omitted on purpose: the corpus compiled into the binary
     // (embedded) is the default; the backend field stays for old configs.
     thinking: sel.thinking || 'auto',
-    gateway_url: provider.baseUrl,
+    base_url: provider.baseUrl,
     api_key: provider.apiKey || '',
     // Server drives the corrected re-measure chain once this run settles.
     auto_recheck: !!sel.autoRecheck,

@@ -96,6 +96,19 @@ make run PORT=9000 DATA=/tmp/tp
 --data <目录>    数据目录，存放 SQLite 数据库（默认 ./data）
 ```
 
+### 命令行测速 `bench`
+
+不启 Web 服务直接测，默认双场景 + 4k–128k 六档，并发写死 1、温度写死 0，落库到同一 `--data` 目录（Web 可见、共享密度台账）：
+
+```bash
+cp bench.example.yaml bench.local.yaml   # 样例配置，填好网关地址、密钥与模型
+token-pulse bench --config ./bench.local.yaml
+token-pulse bench --url http://127.0.0.1:8000/v1 --model <模型> --ctx 4096 --dry-run   # 只预览计划点数
+token-pulse bench --config ./bench.local.yaml --format json --output ./result.json
+```
+
+`--config` 为 YAML（`api_key` 放文件里，flag > 文件 > 环境变量 `TOKENPULSE_API_KEY`）；`--scenario` / `--ctx` / `--model` 可重复或逗号分隔，默认 `creative,code` 与六档上下文档位。
+
 ## 功能特性
 
 ### 测速引擎（`internal/bench`）
@@ -165,7 +178,7 @@ make run PORT=9000 DATA=/tmp/tp
   "cache": "bust",
   "reply_mode": "echo",
   "thinking": "auto",
-  "gateway_url": "http://host:port/v1/chat/completions",
+  "base_url": "http://host:port/v1/chat/completions",
   "api_key": "sk-...",
   "timeout_s": 300
 }

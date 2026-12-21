@@ -163,9 +163,9 @@ type Config struct {
 	// Thinking mirrors LLM-SPEED's vocabulary: "auto" (default) sends nothing
 	// and follows the server default; "enabled"/"disabled" toggle the
 	// reasoning stream via chat_template_kwargs.enable_thinking.
-	Thinking   string `json:"thinking"`
-	GatewayURL string `json:"gateway_url"`
-	TimeoutS   int    `json:"timeout_s"`
+	Thinking string `json:"thinking"`
+	BaseURL  string `json:"base_url"`
+	TimeoutS int    `json:"timeout_s"`
 	// AutoRecheck opts this run into server-side corrected re-measurement: once
 	// it settles, the server re-measures its dirty tiers pass after pass until
 	// clean or a guard stops the chain, independent of any open browser tab.

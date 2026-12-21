@@ -275,7 +275,7 @@ func (r BenchmarkRun) ConvertToModelsConfig() models.Config {
 		ReplyMode:     r.ReplyMode,
 		CorpusDir:     r.CorpusDir,
 		Thinking:      r.Thinking,
-		GatewayURL:    r.BaseURL,
+		BaseURL:       r.BaseURL,
 		TimeoutS:      r.TimeoutS,
 	}
 }

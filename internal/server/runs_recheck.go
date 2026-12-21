@@ -13,18 +13,6 @@ import (
 	"tokenpulse/internal/models"
 )
 
-// recheckOfJSON serializes the merge contract for storage; nil persists as "".
-func recheckOfJSON(m *bench.RecheckMeta) string {
-	if m == nil {
-		return ""
-	}
-	b, err := json.Marshal(m)
-	if err != nil {
-		return ""
-	}
-	return string(b)
-}
-
 // mergeRecheckIntoOriginal applies a finished re-measure run's results onto the
 // source run in place: each targeted tier's point row is updated with the new
 // session's measurements (the source run keeps its identity, card and config),
@@ -227,19 +215,6 @@ func recomputeRunAggregates(origRow *database.BenchmarkRun, origPts []database.B
 	origRow.AvgDecodeSpeed = totalDecode
 	origRow.AvgPrefillSpeed = totalPrefill
 	origRow.AvgTTFT = totalTTFT
-}
-
-// ctxScaleJSON serializes a corrected re-measurement scale map for storage;
-// an empty map persists as "" so plain runs keep reading as "no correction".
-func ctxScaleJSON(m map[string]float64) string {
-	if len(m) == 0 {
-		return ""
-	}
-	b, err := json.Marshal(m)
-	if err != nil {
-		return ""
-	}
-	return string(b)
 }
 
 // overflowReported reads the server-reported input token count off a failed

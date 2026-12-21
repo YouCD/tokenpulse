@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -307,14 +306,4 @@ func (s *Server) setupRoutes() {
 // handleHealth returns server health status
 func (s *Server) handleHealth(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
-}
-
-// toJSONString marshals a slice to a JSON string for text columns.
-func toJSONString[T any](v []T) string {
-	b, err := json.Marshal(v)
-	if err != nil {
-		log.GetLogger().Errorf("Failed to marshal value to JSON: %v", err)
-		return ""
-	}
-	return string(b)
 }

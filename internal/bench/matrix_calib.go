@@ -150,7 +150,7 @@ func (mr *MatrixRunner) observeCpt(model, scenario string, chars, fillerChars, p
 	// anchors per tokenizer caliber); the in-run cache above stays as the
 	// same-run fallback while the ledger warms up.
 	if mr.dens != nil {
-		mr.dens.note(model, scenario, mr.corpus[scenario], fillerChars, promptTokens, tier, mr.cfg.GatewayURL)
+		mr.dens.note(model, scenario, mr.corpus[scenario], fillerChars, promptTokens, tier, mr.cfg.BaseURL)
 	}
 
 	if old > 0 && math.Abs(c.val-old)/old > 0.02 {

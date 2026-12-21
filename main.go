@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"tokenpulse/internal/cli"
 	"tokenpulse/internal/server"
 
 	"github.com/gin-gonic/gin"
@@ -26,7 +27,40 @@ var (
 	commit  = "unknown"
 )
 
+// printTopUsage lists the subcommands; serve's own flags show with
+// `token-pulse serve -h` (or a bare run, which defaults to serve).
+func printTopUsage() {
+	fmt.Fprintf(os.Stderr, `Usage of token-pulse:
+  token-pulse bench [flags]    Benchmark models (see: token-pulse bench --help)
+  token-pulse serve [flags]    Start the web server (default)
+  token-pulse --help           Show this help
+`)
+}
+
 func main() {
+	// Subcommands: `bench` runs a matrix in-process and exits; `serve` (or
+	// no subcommand) starts the HTTP server. Bench owns its own flags, so
+	// dispatch before the serve flag set is defined.
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "bench":
+			os.Exit(cli.Run(os.Args[2:]))
+		case "serve":
+			os.Args = append([]string{os.Args[0]}, os.Args[2:]...)
+		case "-h", "--help", "-help", "help":
+			if len(os.Args) > 2 && os.Args[2] == "bench" {
+				os.Exit(cli.Run([]string{"--help"}))
+			}
+			printTopUsage()
+			os.Exit(0)
+		default:
+			if !strings.HasPrefix(os.Args[1], "-") {
+				fmt.Fprintf(os.Stderr, "unknown command %q (bench|serve)\n", os.Args[1])
+				os.Exit(2)
+			}
+		}
+	}
+
 	// Pin the program name in usage output. The flag package defaults to
 	// os.Args[0], which under `go run` is the cached temp binary path — a
 	// build-cache path leaking into --help — and under a direct exec is

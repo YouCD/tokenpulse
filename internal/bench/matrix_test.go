@@ -26,7 +26,7 @@ const startRunBody = `{
   "temperature": 0.7,
   "cache": "bust",
   "reply_mode": "free",
-  "gateway_url": "https://gw.example.com/v1",
+  "base_url": "https://gw.example.com/v1",
   "api_key": "sk-secret-token",
   "timeout_s": 120
 }`
@@ -69,8 +69,8 @@ func TestMatrixConfigBindsPromotedFields(t *testing.T) {
 	if cfg.ReplyMode != "free" {
 		t.Errorf("ReplyMode = %q, want free", cfg.ReplyMode)
 	}
-	if cfg.GatewayURL != "https://gw.example.com/v1" {
-		t.Errorf("GatewayURL = %q", cfg.GatewayURL)
+	if cfg.BaseURL != "https://gw.example.com/v1" {
+		t.Errorf("BaseURL = %q", cfg.BaseURL)
 	}
 	if cfg.APIKey != "sk-secret-token" {
 		t.Errorf("APIKey = %q, want sk-secret-token", cfg.APIKey)
@@ -93,7 +93,7 @@ func TestMatrixConfigBindsViaGin(t *testing.T) {
 		t.Fatalf("ShouldBindJSON: %v", err)
 	}
 
-	if len(cfg.Models) == 0 || cfg.GatewayURL == "" || cfg.APIKey == "" {
+	if len(cfg.Models) == 0 || cfg.BaseURL == "" || cfg.APIKey == "" {
 		t.Fatalf("gin binding dropped fields: %+v", cfg.Public())
 	}
 	if cfg.APIKey != "sk-secret-token" {
@@ -125,7 +125,7 @@ func TestPublicStripsAPIKey(t *testing.T) {
 	if err := json.Unmarshal(out, &back); err != nil {
 		t.Fatalf("re-unmarshal: %v", err)
 	}
-	for _, key := range []string{"models", "scenarios", "contexts", "concurrencies", "gateway_url", "max_tokens"} {
+	for _, key := range []string{"models", "scenarios", "contexts", "concurrencies", "base_url", "max_tokens"} {
 		if _, ok := back[key]; !ok {
 			t.Errorf("Public() dropped %q", key)
 		}

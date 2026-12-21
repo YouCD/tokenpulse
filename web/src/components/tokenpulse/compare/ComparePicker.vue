@@ -50,21 +50,21 @@
         </div>
         <el-row v-show="!collapsedGroups[g.key]" class="cmp-picker" :gutter="14">
           <el-col v-for="run in g.runs" :key="run.id" :xs="24" :sm="8" :md="8" :lg="8">
-              <el-tooltip
-                :content="noteOf(run)"
-                :disabled="!noteOf(run)"
-                placement="top"
-                popper-class="cmp-chip-pop"
+            <el-tooltip
+              :content="noteOf(run)"
+              :disabled="!noteOf(run)"
+              placement="top"
+              popper-class="cmp-chip-pop"
+            >
+              <el-button
+                size="small"
+                class="cmp-chip"
+                :class="{ 'is-active': props.ui.compareIds.includes(run.id) }"
+                :style="{ '--c': run.color }"
+                @click="toggleCompare(run.id)"
               >
-                <el-button
-                  size="small"
-                  class="cmp-chip"
-                  :class="{ 'is-active': props.ui.compareIds.includes(run.id) }"
-                  :style="{ '--c': run.color }"
-                  @click="toggleCompare(run.id)"
-                >
-                  <span class="cc-dot" :style="{ background: run.color }"></span>
-                  <!-- Model truncates, timestamp never does: the chip used to
+                <span class="cc-dot" :style="{ background: run.color }"></span>
+                <!-- Model truncates, timestamp never does: the chip used to
                        ellipsize the combined "model · stamp" string, which cut
                        the stamp mid-digits ("00:0…") — the one part of the
                        label that identifies the run. The tag pills (标签 info,
@@ -72,36 +72,36 @@
                        the exact same shape the results sidebar uses (.rc2-metas
                        + el-tag success, 2 shown + rest collapsed); the note
                        (备注) lives in the hover tooltip. -->
-                  <span class="cc-body">
-                    <span class="cc-model">{{ run.modelId }}</span>
-                    <div v-if="metaChipsOf(run).shown.length" class="rc2-metas">
-                      <!-- popper-class carries pointer-events:none (see
+                <span class="cc-body">
+                  <span class="cc-model">{{ run.modelId }}</span>
+                  <div v-if="metaChipsOf(run).shown.length" class="rc2-metas">
+                    <!-- popper-class carries pointer-events:none (see
                            .cmp-chip-pop): an open tag tooltip would otherwise
                            sit under the cursor and eat wheel gestures, freezing
                            the panel's scroll. -->
-                      <el-tooltip
-                        v-for="m in metaChipsOf(run).shown"
-                        :key="m.key"
-                        :content="`${m.key}: ${m.value}`"
-                        placement="top"
-                        popper-class="cmp-chip-pop"
-                      >
-                        <el-tag size="small" type="success"> {{ m.key }}:{{ m.value }} </el-tag>
-                      </el-tooltip>
-                      <el-tooltip
-                        v-if="metaChipsOf(run).rest"
-                        :content="metaChipsOf(run).restText"
-                        placement="top"
-                        popper-class="cmp-chip-pop"
-                      >
-                        <el-tag size="small" type="success">+{{ metaChipsOf(run).rest }}</el-tag>
-                      </el-tooltip>
-                    </div>
-                    <span class="cc-ts">{{ formatStamp(run.createdAt) }}</span>
-                  </span>
-                  <el-icon v-if="props.ui.compareIds.includes(run.id)"><CircleClose /></el-icon>
-                </el-button>
-              </el-tooltip>
+                    <el-tooltip
+                      v-for="m in metaChipsOf(run).shown"
+                      :key="m.key"
+                      :content="`${m.key}: ${m.value}`"
+                      placement="top"
+                      popper-class="cmp-chip-pop"
+                    >
+                      <el-tag size="small" type="success"> {{ m.key }}:{{ m.value }} </el-tag>
+                    </el-tooltip>
+                    <el-tooltip
+                      v-if="metaChipsOf(run).rest"
+                      :content="metaChipsOf(run).restText"
+                      placement="top"
+                      popper-class="cmp-chip-pop"
+                    >
+                      <el-tag size="small" type="success">+{{ metaChipsOf(run).rest }}</el-tag>
+                    </el-tooltip>
+                  </div>
+                  <span class="cc-ts">{{ formatStamp(run.createdAt) }}</span>
+                </span>
+                <el-icon v-if="props.ui.compareIds.includes(run.id)"><CircleClose /></el-icon>
+              </el-button>
+            </el-tooltip>
           </el-col>
         </el-row>
       </div>
@@ -185,7 +185,9 @@ const orderedGroups = computed<ChipGroup[]>(() => {
     runs.slice().sort((a, b) => (sel.has(b.id) ? 1 : 0) - (sel.has(a.id) ? 1 : 0))
   const out: ChipGroup[] = []
   for (const g of gs) {
-    const runs = selectedFirst(props.runs.filter((r) => g.runIds.includes(r.id) && runHasScenario(r)))
+    const runs = selectedFirst(
+      props.runs.filter((r) => g.runIds.includes(r.id) && runHasScenario(r)),
+    )
     if (runs.length) out.push({ key: g.id, name: g.name, runs })
   }
   const grouped = new Set<string>(gs.flatMap((g) => g.runIds))
