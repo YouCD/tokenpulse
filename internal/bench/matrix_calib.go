@@ -182,7 +182,7 @@ func (mr *MatrixRunner) probeDensity(ctx context.Context, model, scenario string
 		prior = cptFallbackPrior
 	}
 	msgs, probeNeed := buildMessages(scenario, probeCtxTokens, "bench-probe", mr.cfg.ReplyMode,
-		mr.corpus[scenario], cptSizing{cpt: prior}, probeMaxTokens, 1)
+		mr.corpus[scenario], cptSizing{cpt: prior}, probeMaxTokens)
 	chars := 0
 	for _, m := range msgs {
 		chars += utf8.RuneCountInString(m.Content)

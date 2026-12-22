@@ -162,7 +162,7 @@ func TestMarginalSizing(t *testing.T) {
 	}
 	// baseChars reserves 16 runes of slack for the 5-rune task separator, so
 	// the built prompt lands 11 runes below the token-derived total.
-	mm12, _ := buildMessages("creative", 12288, "n", "free", docs, s, 0, 1)
+	mm12, _ := buildMessages("creative", 12288, "n", "free", docs, s, 0)
 	if got, want := count(mm12), 17840-11; got != want {
 		t.Errorf("marginal-path chars = %d, want %d", got, want)
 	}
@@ -170,7 +170,7 @@ func TestMarginalSizing(t *testing.T) {
 	// Below the anchor the overall-density path still sizes the filler.
 	val := mr.calibs["creative"].val
 	want := int(float64(4096)*val) - 11
-	mm4, _ := buildMessages("creative", 4096, "n", "free", docs, s, 0, 1)
+	mm4, _ := buildMessages("creative", 4096, "n", "free", docs, s, 0)
 	if got := count(mm4); got != want {
 		t.Errorf("fallback-path chars = %d, want %d", got, want)
 	}

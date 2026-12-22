@@ -38,6 +38,14 @@ type streamState struct {
 	finishReason   string
 	previewContent strings.Builder
 	previewReason  strings.Builder
+	// headContent/headReason mirror the first maxPreviewBytes of the full
+	// builders above, capped at the preview limit. The live preview callback
+	// reads only these: copying the unbounded full builders on every chunk
+	// made each preview emission O(output-so-far) — quadratic over a long
+	// stream. The full builders stay for the forensic artifact and
+	// finalizeResult, which read them once at stream end.
+	headContent strings.Builder
+	headReason  strings.Builder
 
 	// Net-caliber accumulators over the inter-block gap timeline (folded in
 	// by noteGap): the corrected window, the longest single gap, and the
@@ -90,6 +98,18 @@ func isTransientTransportErr(err error) bool {
 		errors.As(err, &opErr)
 }
 
+// appendPreviewHead appends s to a capped preview-head builder, stopping
+// once the builder already holds more than maxPreviewBytes. Appending one
+// chunk past the cap (rather than stopping at exactly the cap) keeps
+// trimPreview's ellipsis behaviour identical to trimming the full text:
+// a head of exactly maxPreviewBytes would trim without the ellipsis the
+// full text gets. The overshoot is at most one chunk.
+func appendPreviewHead(b *strings.Builder, s string) {
+	if b.Len() <= maxPreviewBytes {
+		b.WriteString(s)
+	}
+}
+
 // applyDelta merges a chunk delta into the stream state and reports whether
 // any visible (content or reasoning) text arrived.
 func applyDelta(delta map[string]any, st *streamState) bool {
@@ -97,17 +117,20 @@ func applyDelta(delta map[string]any, st *streamState) bool {
 	if content, ok := delta["content"].(string); ok && content != "" {
 		st.textLen += len(content)
 		st.previewContent.WriteString(content)
+		appendPreviewHead(&st.headContent, content)
 		hasContent = true
 	}
 	// Support both "reasoning" and "reasoning_content" fields
 	if reasoning, ok := delta["reasoning"].(string); ok && reasoning != "" {
 		st.reasonLen += len(reasoning)
 		st.previewReason.WriteString(reasoning)
+		appendPreviewHead(&st.headReason, reasoning)
 		hasContent = true
 	}
 	if reasoningContent, ok := delta["reasoning_content"].(string); ok && reasoningContent != "" {
 		st.reasonLen += len(reasoningContent)
 		st.previewReason.WriteString(reasoningContent)
+		appendPreviewHead(&st.headReason, reasoningContent)
 		hasContent = true
 	}
 	return hasContent
@@ -194,11 +217,12 @@ func (bc *BenchmarkClient) consumeStream(
 		// Stream every token to the frontend in real time. The callback ends in a
 		// non-blocking channel send (MatrixRunner.emitEvent), so this never blocks
 		// the measurement loop; crowded previews are dropped at the channel level
-		// instead of result events.
+		// instead of result events. Reads the capped head builders only, so the
+		// per-chunk cost stays O(maxPreviewBytes) instead of O(output so far).
 		if params.OnPreview != nil && hasContent {
-			pv := st.previewContent.String()
+			pv := st.headContent.String()
 			if pv == "" {
-				pv = st.previewReason.String()
+				pv = st.headReason.String()
 			}
 			params.OnPreview(trimPreview(pv))
 		}

@@ -116,46 +116,35 @@ func minInt(a, b int) int {
 	return b
 }
 
-// buildMessages constructs the prompt messages for a benchmark request.
-// cpt is the chars-per-token used to size the filler: the runner passes its
-// runtime calibration once learned, else 0 selects the scenario prior.
-func buildMessages(scenario string, targetTokens int, nonce, replyMode string, corpus []string, size cptSizing, maxTokens int, charsScale float64) ([]Message, int) {
-	sc, ok := scenarioDefs[scenario]
-	if !ok {
-		// Unreachable through the API: handleStartRun rejects unknown ids via
-		// ValidateScenarios before a runner is built. Kept as a last-resort
-		// guard for direct/internal callers, which would otherwise index a
-		// nil-able zero value and send an empty prompt.
-		sc = scenarioDefs["creative"]
-	}
+// promptPlan is everything about a prompt that does not depend on the
+// per-request nonce: the sized filler, the echo prefill, the system text
+// with its length hint. A point fires `conc` requests whose prompts differ
+// only in the nonce head, so the plan is built once per point and each
+// request's messages are assembled from it — building the (up to 500KB)
+// filler once instead of once per concurrent request.
+type promptPlan struct {
+	system         string // system content, length hint already appended
+	filler         string
+	bounds         []int
+	instr          string
+	hintSuffix     string // "" or "\n\n"+hint, appended to the user message too
+	echoPrefill    string
+	hasEchoPrefill bool
+	needChars      int
+}
 
-	// Echo mode asks the model to continue the assistant prefill instead of
-	// starting a fresh answer; keeping the free-answer instruction would
-	// contradict the prefill and make the model re-answer from scratch.
-	instr := sc.Instruction
-	if replyMode == "echo" && sc.EchoInstruction != "" {
-		instr = sc.EchoInstruction
-	}
-
-	// Build the user message with filler and instruction
-	head := fmt.Sprintf("参考材料（编号 %s）：\n", nonce)
-
-	// Size the filler from the scenario's chars-per-token prior so a context
-	// tier lands on the same token count LLM-SPEED measures (their
-	// target_tokens × in_cpt − base_chars formula).
-	// Rune counts, not bytes: LLM-SPEED's prior is chars-per-token on the
-	// decoded string, and Chinese text costs 3 bytes per rune in Go.
+// computeNeedChars sizes the filler for a tier: the scenario prior or the
+// runtime calibration, nested-prefix anchor/marginal, piecewise ledger
+// interp, and the corrected re-measurement scale. Pure sizing only — no
+// filler is built — so callers that only need the char count (the CtxChars
+// correction in fillerScale) do not pay for a full prompt construction.
+func computeNeedChars(sc scenarioDef, instr, head string, targetTokens int, size cptSizing, charsScale float64) int {
 	cpt := size.cpt
 	if cpt <= 0 {
 		cpt = sc.InCpt
 	}
 	baseChars := utf8.RuneCountInString(sc.System) + utf8.RuneCountInString(instr) +
 		utf8.RuneCountInString(head) + 16
-	// Nested-prefix sizing (LLM-SPEED ADR-0005 root fix): once the ledger
-	// carries a measured anchor (chars, tokens) and a marginal density for
-	// increment segments, tiers beyond the anchor are built as known prefix +
-	// increment × marginal — deviation stops scaling with tier size. The
-	// overall-density path drifts whenever density steps along the stream.
 	needChars := int(float64(targetTokens)*cpt) - baseChars
 	// Piecewise ledger interp wins when it covers the tier: the segment
 	// bracketing the target describes itself instead of extrapolating a
@@ -178,34 +167,49 @@ func buildMessages(scenario string, targetTokens int, nonce, replyMode string, c
 	if needChars < 0 {
 		needChars = 0
 	}
+	return needChars
+}
+
+// planPrompt builds the nonce-independent part of a prompt for one tier.
+// sizingNonce only fixes the head length used for sizing; the assembled
+// messages carry each request's own nonce (see messages).
+func planPrompt(scenario string, targetTokens int, sizingNonce, replyMode string, corpus []string, size cptSizing, maxTokens int, charsScale float64) promptPlan {
+	sc, ok := scenarioDefs[scenario]
+	if !ok {
+		// Unreachable through the API: handleStartRun rejects unknown ids via
+		// ValidateScenarios before a runner is built. Kept as a last-resort
+		// guard for direct/internal callers, which would otherwise index a
+		// nil-able zero value and send an empty prompt.
+		sc = scenarioDefs["creative"]
+	}
+
+	// Echo mode asks the model to continue the assistant prefill instead of
+	// starting a fresh answer; keeping the free-answer instruction would
+	// contradict the prefill and make the model re-answer from scratch.
+	instr := sc.Instruction
+	if replyMode == "echo" && sc.EchoInstruction != "" {
+		instr = sc.EchoInstruction
+	}
+
+	head := fmt.Sprintf("参考材料（编号 %s）：\n", sizingNonce)
+	needChars := computeNeedChars(sc, instr, head, targetTokens, size, charsScale)
 
 	// With a corpus configured, pad from real documents: repeated synthetic
 	// filler compresses heavily in the tokenizer and its decode-side
 	// speculative-acceptance behaviour does not resemble real material.
 	filler, bounds := corpusFiller(corpus, needChars)
 	if filler == "" {
-		// Repeat filler to reach target length
-		filler = sc.Filler
-		for utf8.RuneCountInString(filler) < needChars {
-			filler += sc.Filler
-		}
+		// Synthetic fallback: repeat the scenario filler to needChars runes.
+		// One Repeat + one truncation pass, instead of appending copy by copy
+		// and re-scanning the whole string each time (quadratic at 128K tiers).
 		bounds = nil
-		// Snap the repeated synthetic filler back to needChars runes: the
-		// repeat loop overshoots by up to one filler copy. The corpus path
-		// needs no check here — corpusFiller truncates to needChars runes
-		// itself — and converting its output to []rune per request was a
-		// pure O(n) allocation (megabytes at the 128K tiers) for a condition
-		// that is always false on that path.
-		if rs := []rune(filler); len(rs) > needChars {
-			filler = string(rs[:needChars])
+		if needChars > 0 && sc.Filler != "" {
+			fr := []rune(sc.Filler)
+			filler = strings.Repeat(sc.Filler, (needChars+len(fr)-1)/len(fr))
+			if rs := []rune(filler); len(rs) > needChars {
+				filler = string(rs[:needChars])
+			}
 		}
-	}
-
-	userMsg := fmt.Sprintf("%s%s\n\n任务：%s", head, filler, instr)
-
-	messages := []Message{
-		{Role: "system", Content: sc.System},
-		{Role: "user", Content: userMsg},
 	}
 
 	// ADR-0016 bidirectional output guidance: repeat the length constraint at
@@ -213,6 +217,8 @@ func buildMessages(scenario string, targetTokens int, nonce, replyMode string, c
 	// to be ignored (early stops of 4~28 tokens), so the same constraint is
 	// restated close to the generation start. aim = output budget in chars,
 	// limit = budget × 1.2.
+	system := sc.System
+	hintSuffix := ""
 	if sc.OutHint != "" && maxTokens > 0 && sc.OutCpt > 0 {
 		aim := int(float64(maxTokens) * sc.OutCpt)
 		limit := int(float64(maxTokens) * sc.OutCpt * 1.2)
@@ -220,15 +226,23 @@ func buildMessages(scenario string, targetTokens int, nonce, replyMode string, c
 			"{aim}", strconv.Itoa(aim),
 			"{limit}", strconv.Itoa(limit),
 		).Replace(sc.OutHint)
-		messages[0].Content += "\n\n" + hint
-		messages[1].Content += "\n\n" + hint
+		hintSuffix = "\n\n" + hint
+		system += hintSuffix
 	}
 
-	// Echo mode: add the assistant prefill. The rewrite region is the tail of
-	// the reference material (~max_tokens_default × out_cpt chars), its start
-	// aligned to a structural boundary so the model rewrites whole files / paragraphs,
-	// and the prefill itself is the region's first ECHO_PREFILL_CHARS chars trimmed
-	// to a line end (LLM-SPEED ADR-0021).
+	plan := promptPlan{
+		system:     system,
+		filler:     filler,
+		bounds:     bounds,
+		instr:      instr,
+		hintSuffix: hintSuffix,
+		needChars:  needChars,
+	}
+
+	// Echo mode: the assistant prefill is the first ECHO_PREFILL_CHARS chars
+	// of the rewrite region (the tail of the reference material, aligned to
+	// a structural boundary), trimmed to a line end (LLM-SPEED ADR-0021).
+	// It depends only on the filler, so it is computed once here.
 	if replyMode == "echo" && sc.EchoInstruction != "" && len(filler) > 0 {
 		// All echo-region math is rune-based: regions and prefill are char
 		// counts (LLM-SPEED parity), and byte slicing would cut Chinese mid-glyph.
@@ -241,9 +255,53 @@ func buildMessages(scenario string, targetTokens int, nonce, replyMode string, c
 			prefill = prefill[:nl+1]
 		}
 		if strings.TrimSpace(prefill) != "" {
-			messages = append(messages, Message{Role: "assistant", Content: prefill})
+			plan.echoPrefill = prefill
+			plan.hasEchoPrefill = true
 		}
 	}
+	return plan
+}
 
-	return messages, needChars
+// messages assembles one request's messages from the plan, embedding nonce
+// in the user-message head. Only the head differs between concurrent
+// requests of a point; everything else is shared (immutable strings, so
+// sharing the filler is safe).
+func (p promptPlan) messages(nonce string) []Message {
+	head := fmt.Sprintf("参考材料（编号 %s）：\n", nonce)
+	messages := []Message{
+		{Role: "system", Content: p.system},
+		{Role: "user", Content: head + p.filler + "\n\n任务：" + p.instr + p.hintSuffix},
+	}
+	if p.hasEchoPrefill {
+		messages = append(messages, Message{Role: "assistant", Content: p.echoPrefill})
+	}
+	return messages
+}
+
+// buildMessages constructs the prompt messages for a benchmark request
+// with no filler correction (charsScale 1): the density probe and tests
+// use it; production points build through buildMessagesBatch, which keeps
+// the per-tier correction scale.
+// cpt is the chars-per-token used to size the filler: the runner passes its
+// runtime calibration once learned, else 0 selects the scenario prior.
+func buildMessages(scenario string, targetTokens int, nonce, replyMode string, corpus []string, size cptSizing, maxTokens int) ([]Message, int) {
+	plan := planPrompt(scenario, targetTokens, nonce, replyMode, corpus, size, maxTokens, 1.0)
+	return plan.messages(nonce), plan.needChars
+}
+
+// buildMessagesBatch builds one prompt per nonce from a single plan: the
+// filler (and echo prefill) is constructed once for the whole batch instead
+// of once per concurrent request. Sizing uses the first nonce's head length;
+// nonce lengths differ by at most a digit, and sharing one sizing is what
+// makes the batch's prompts identical apart from the nonce itself.
+func buildMessagesBatch(scenario string, targetTokens int, nonces []string, replyMode string, corpus []string, size cptSizing, maxTokens int, charsScale float64) ([][]Message, int) {
+	if len(nonces) == 0 {
+		return nil, 0
+	}
+	plan := planPrompt(scenario, targetTokens, nonces[0], replyMode, corpus, size, maxTokens, charsScale)
+	out := make([][]Message, len(nonces))
+	for i, nonce := range nonces {
+		out[i] = plan.messages(nonce)
+	}
+	return out, plan.needChars
 }

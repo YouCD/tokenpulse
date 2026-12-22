@@ -56,7 +56,7 @@ func TestBuildMessages(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.scenario+"_"+tt.replyMode, func(t *testing.T) {
-			msgs, _ := buildMessages(tt.scenario, tt.targetTokens, tt.nonce, tt.replyMode, nil, cptSizing{}, 1024, 1)
+			msgs, _ := buildMessages(tt.scenario, tt.targetTokens, tt.nonce, tt.replyMode, nil, cptSizing{}, 1024)
 
 			if len(msgs) < tt.wantMinLen {
 				t.Errorf("buildMessages() returned %d messages, want at least %d", len(msgs), tt.wantMinLen)
@@ -125,6 +125,6 @@ func BenchmarkBuildMessages(b *testing.B) {
 	for i := range b.N {
 		scenario := scenarios[i%len(scenarios)]
 		ctxTier := ctxTiers[i%len(ctxTiers)]
-		buildMessages(scenario, ctxTier, "bench-nonce", "free", nil, cptSizing{}, 1024, 1)
+		buildMessages(scenario, ctxTier, "bench-nonce", "free", nil, cptSizing{}, 1024)
 	}
 }

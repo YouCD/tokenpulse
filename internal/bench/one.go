@@ -200,14 +200,23 @@ func (bc *BenchmarkClient) One(ctx context.Context, params RequestParams) (*Requ
 	// by GET /api/runs/:id/request-payload), which supersedes the old dump at
 	// lower cost (no pre-send marshal of 128K-token payloads, no ~500KB log
 	// lines) and better access (download / replay instead of log spelunking).
-	payload := buildPayload(params)
+	// Marshal the payload once and send the bytes: resty would marshal the
+	// map again for the wire, and storeArtifacts used to marshal it a second
+	// time for the artifact — two serializations of a 128K-tier payload
+	// (~500KB) per request. The same bytes now go on the wire and into the
+	// forensic blob, so the artifact is byte-identical to what was sent.
+	rawPayload, merr := json.Marshal(buildPayload(params))
+	if merr != nil {
+		result.Err = fmt.Sprintf("marshal payload: %v", merr)
+		return result, fmt.Errorf("marshal payload: %w", merr)
+	}
 
 	var resp *resty.Response
 	var err error
 	for attempt := 0; ; attempt++ {
 		resp, err = bc.client.R().
 			SetContext(ctx).
-			SetBody(payload).
+			SetBody(rawPayload).
 			SetDoNotParseResponse(true). // We need raw streaming access
 			Post("/chat/completions")
 		if err == nil || ctx.Err() != nil || attempt >= transientRetryMax ||
@@ -223,7 +232,7 @@ func (bc *BenchmarkClient) One(ctx context.Context, params RequestParams) (*Requ
 		// The request went out (or tried to) but nothing came back: keep the
 		// wire body — "what did we send" is exactly the question for a
 		// transport failure.
-		bc.storeArtifacts(params, payload, nil, 0, nil, result)
+		bc.storeArtifacts(params, rawPayload, nil, 0, nil, result)
 		result.Err = fmt.Sprintf("request failed: %v", err)
 		return result, fmt.Errorf("request failed: %w", err)
 	}
@@ -236,7 +245,7 @@ func (bc *BenchmarkClient) One(ctx context.Context, params RequestParams) (*Requ
 
 	if resp.StatusCode() != 200 {
 		body, _ := io.ReadAll(resp.RawBody())
-		bc.storeArtifacts(params, payload, nil, resp.StatusCode(), body, result)
+		bc.storeArtifacts(params, rawPayload, nil, resp.StatusCode(), body, result)
 		result.Err = fmt.Sprintf("HTTP %d: %s", resp.StatusCode(), string(body)[:min(len(body), 200)])
 		// Record the status so the matrix's fatal-error breaker can tell a
 		// deterministic rejection (4xx: bad model id, bad auth) from a
@@ -248,7 +257,7 @@ func (bc *BenchmarkClient) One(ctx context.Context, params RequestParams) (*Requ
 	// Parse SSE stream and finalize metrics
 	st, err := bc.consumeStream(ctx, params, startTime, resp.RawBody())
 	if err != nil {
-		bc.storeArtifacts(params, payload, nil, 0, nil, result)
+		bc.storeArtifacts(params, rawPayload, nil, 0, nil, result)
 		result.Err = "context cancelled"
 		return result, err
 	}
@@ -256,8 +265,9 @@ func (bc *BenchmarkClient) One(ctx context.Context, params RequestParams) (*Requ
 
 	// Forensic artifacts: the exact wire body + the assembled response. The
 	// stream is fully consumed and every metric is final by this point, so the
-	// marshaling/compression/write here sit outside the measurement window.
-	bc.storeArtifacts(params, payload, st, 0, nil, result)
+	// compression/write here sit outside the measurement window (the wire
+	// bytes themselves were marshaled once, before the send).
+	bc.storeArtifacts(params, rawPayload, st, 0, nil, result)
 
 	// Soft context overflow (LLM-SPEED _is_soft_ctx_overflow): some gateways
 	// answer an oversized prompt with HTTP 200 + a tiny "prompt too long"
@@ -380,17 +390,14 @@ func (bc *BenchmarkClient) MeasureRTT(ctx context.Context, samples int) float64 
 // of the assembled one. Best-effort by contract: failures are logged inside
 // the store and leave the result references empty; this must never affect the
 // measurement.
-func (bc *BenchmarkClient) storeArtifacts(params RequestParams, payload map[string]any, st *streamState, httpStatus int, errBody []byte, result *RequestResult) {
+func (bc *BenchmarkClient) storeArtifacts(params RequestParams, rawPayload []byte, st *streamState, httpStatus int, errBody []byte, result *RequestResult) {
 	if !bc.artifacts.Enabled() {
 		return
 	}
-	if raw, merr := json.Marshal(payload); merr == nil {
-		if sha, ok := bc.artifacts.StorePayload(raw); ok {
+	if len(rawPayload) > 0 {
+		if sha, ok := bc.artifacts.StorePayload(rawPayload); ok {
 			result.PayloadSHA256 = sha
 		}
-	} else {
-		log.GetLogger().Warnf("artifact payload marshal %s/req%d: %v",
-			pointLabel(params.Model, params.Scenario, params.Ctx, params.Conc, params.Rep), params.ReqI, merr)
 	}
 	if st == nil && httpStatus == 0 {
 		return

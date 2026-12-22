@@ -72,7 +72,7 @@ func TestLoadCorpusScenarioSubdir(t *testing.T) {
 func TestBuildMessagesCorpusAndEcho(t *testing.T) {
 	docs := []string{"材料甲", "材料乙"}
 	// 512 tokens keeps the filler above the 100-byte assistant-prefill floor.
-	msgs, _ := buildMessages("creative", 512, "n1", "echo", docs, cptSizing{}, 1024, 1)
+	msgs, _ := buildMessages("creative", 512, "n1", "echo", docs, cptSizing{}, 1024)
 	if len(msgs) < 3 {
 		t.Fatalf("echo mode should append an assistant prefill, got %d messages", len(msgs))
 	}
@@ -87,7 +87,7 @@ func TestBuildMessagesCorpusAndEcho(t *testing.T) {
 		t.Errorf("echo instruction missing from prompt: %q", user[:min(len(user), 120)])
 	}
 
-	free, _ := buildMessages("creative", 64, "n2", "free", docs, cptSizing{}, 1024, 1)
+	free, _ := buildMessages("creative", 64, "n2", "free", docs, cptSizing{}, 1024)
 	if strings.Contains(free[1].Content, "你已经开始作答") {
 		t.Errorf("free mode must not use the echo instruction")
 	}

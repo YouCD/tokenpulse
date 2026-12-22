@@ -279,7 +279,17 @@ func (mr *MatrixRunner) fillerScale(model, scenario string, ctxTier int, autoSca
 		scale *= autoScale
 	}
 	if v, ok := mr.cfg.CtxChars[fmt.Sprintf("%s:%d", scenario, ctxTier)]; ok && v > 0 {
-		if _, ncBase := buildMessages(scenario, ctxTier, "correction-probe", mr.cfg.ReplyMode, mr.corpus[scenario], mr.sizing(model, scenario, ctxTier), mr.cfg.MaxTokens, 1.0); ncBase > 0 {
+		// Sizing only: computeNeedChars gives the same needChars the full
+		// build would have returned, without constructing the filler.
+		sc, ok := scenarioDefs[scenario]
+		if !ok {
+			sc = scenarioDefs["creative"]
+		}
+		instr := sc.Instruction
+		if mr.cfg.ReplyMode == "echo" && sc.EchoInstruction != "" {
+			instr = sc.EchoInstruction
+		}
+		if ncBase := computeNeedChars(sc, instr, fmt.Sprintf("参考材料（编号 %s）：\n", "correction-probe"), ctxTier, mr.sizing(model, scenario, ctxTier), 1.0); ncBase > 0 {
 			scale *= float64(v) / float64(ncBase)
 			mr.emitStatus(fmt.Sprintf("校正重测 %s/%d：按该档自身构建史定填充字符 %d", scenario, ctxTier, v))
 		}
@@ -291,20 +301,19 @@ func (mr *MatrixRunner) fillerScale(model, scenario string, ctxTier int, autoSca
 // wrapper above owns the auto-correction retry, so this path runs once per
 // call.
 func (mr *MatrixRunner) runPointOnce(ctx context.Context, model, scenario string, ctxTier, conc, rep int, autoScale float64) *models.Point {
-	// Build messages for all concurrent requests. The chars-per-token prior is
-	// frozen for the whole point so repeats construct byte-identical prompts
-	// (learning between points must not make "repeats" mean different lengths).
+	// Build messages for all concurrent requests from one plan. The
+	// chars-per-token prior is frozen for the whole point so repeats
+	// construct byte-identical prompts (learning between points must not
+	// make "repeats" mean different lengths); the sizing is likewise
+	// computed once, not per request.
 	cpt, cptSrc := mr.cptAndSrc(scenario)
 	scale := mr.fillerScale(model, scenario, ctxTier, autoScale)
-	msgsList := make([][]Message, conc)
-	var needChars int
+	nonces := make([]string, conc)
 	for i := range conc {
 		// Generate unique nonce per request for cache busting
-		nonce := fmt.Sprintf("%d-%d-%d", time.Now().UnixNano(), i, rep)
-		msgs, nc := buildMessages(scenario, ctxTier, nonce, mr.cfg.ReplyMode, mr.corpus[scenario], mr.sizing(model, scenario, ctxTier), mr.cfg.MaxTokens, scale)
-		needChars = nc
-		msgsList[i] = msgs
+		nonces[i] = fmt.Sprintf("%d-%d-%d", time.Now().UnixNano(), i, rep)
 	}
+	msgsList, needChars := buildMessagesBatch(scenario, ctxTier, nonces, mr.cfg.ReplyMode, mr.corpus[scenario], mr.sizing(model, scenario, ctxTier), mr.cfg.MaxTokens, scale)
 
 	// Execute all concurrent requests in parallel (one shot per call, no
 	// in-run retry — README 设计宗旨 #3).
