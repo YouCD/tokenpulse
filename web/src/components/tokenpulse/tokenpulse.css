@@ -1558,8 +1558,7 @@ bold label */
 }
 
 .tb-row .search-input,
-.tb-row .tb-sort,
-.tb-row .tb-group {
+.tb-row .tb-sort {
   flex: 1;
   min-width: 0;
 }
@@ -1602,8 +1601,120 @@ bold label */
   gap: 9px;
 }
 
-.select-all {
-  margin-bottom: 8px;
+/* ===== Inline group sections (runs sidebar) =====
+   Sections replace the old 分组筛选 dropdown: 未分组 first, then every group
+   as a collapsible head + card stack. Heads reuse the compare picker's
+   .cmp-group-head/.cmp-caret/.cmp-group-* typography; the rules below add
+   only the section-specific pieces. */
+.runs-section {
+  min-width: 0;
+}
+
+.rs-head {
+  border-radius: 8px;
+  transition: background 0.12s, color 0.12s;
+}
+
+/* Per-section select-all checkbox: sits ahead of the caret; EP's default
+   line-height would stretch the head row, so keep it self-sized. */
+.rs-head .rs-check {
+  flex: none;
+  height: auto;
+  margin-right: 0;
+}
+
+/* Drop-target highlight while dragging a run over a section head. */
+.rs-head.drag-over {
+  background: color-mix(in srgb, var(--cyan) 14%, transparent);
+  outline: 1px dashed var(--cyan);
+}
+
+.rs-head.drag-over .cmp-group-name,
+.rs-head.drag-over .cmp-caret {
+  color: var(--cyan);
+}
+
+.rs-body {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 2px 0;
+}
+
+/* Source card while pointer-dragging: dimmed under the floating ghost. */
+.runcard.is-dragging {
+  opacity: 0.35;
+}
+
+/* Card shadow following the pointer during a pointer-drag: a translucent
+   clone of the whole card (rendered via v-html). Fixed to the viewport,
+   hangs below-right of the cursor; pointer-events:none so elementFromPoint
+   still sees the drop head under it. */
+.drag-card-ghost {
+  position: fixed;
+  z-index: 3000;
+  transform: translate(14px, 18px);
+  opacity: 0.75;
+  pointer-events: none;
+  filter: drop-shadow(0 10px 24px rgba(0, 0, 0, 0.45));
+}
+
+/* The clone keeps its own .runcard chrome; only the shadow wrapper adds
+   translucency, so the card inside stays fully legible. */
+.drag-card-ghost .runcard {
+  pointer-events: none;
+}
+
+/* Drag handle: the card's draggable flag is armed only via mousedown on this
+   handle (see RunsSidebar), so the card face stays click/checkbox friendly. */
+.drag-handle {
+  cursor: grab;
+  color: var(--faint);
+  flex: none;
+  user-select: none;
+  touch-action: none;
+}
+
+/* Left rail stacks the drag grip above the bulk checkbox, both centered
+   in the narrow column. EP's checkbox label (empty here) carries a
+   padding-left that shifts the visible box off-center — drop it, and give
+   the grip's tooltip wrapper the same 14px width as the input so both
+   items center identically. */
+.rc-left-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.rc-left-col .el-checkbox {
+  padding: 0;
+}
+
+.rc-left-col .el-checkbox__label {
+  display: none;
+}
+
+.rc-left-col .el-tooltip__trigger {
+  display: flex;
+  justify-content: center;
+  width: 14px;
+}
+
+.drag-handle:hover {
+  color: var(--ink);
+}
+
+.drag-handle:active {
+  cursor: grabbing;
+}
+
+/* The handle tooltip's popper must never intercept mouse events: an open
+   popper sitting under the cursor would eat the mousedown that starts the
+   drag (same reason .cmp-chip-pop sets pointer-events:none). */
+.drag-handle-pop {
+  pointer-events: none;
 }
 
 .runcard {
@@ -1854,12 +1965,32 @@ bold label */
   flex-wrap: wrap;
   gap: 8px;
   padding: 9px 11px;
-  border: 1px solid color-mix(in srgb, var(--cyan) 40%, transparent);
-  background: color-mix(in srgb, var(--cyan) 7%, transparent);
   border-radius: 10px;
   margin-bottom: 10px;
   font-size: 12px;
-  animation: rise 0.25s ease;
+}
+
+/* Highlight only while something is selected: empty, the row is just the
+   全选 checkbox; with a selection it lights up and the action buttons on
+   the right slide in from the right edge toward the left. */
+.bulkbar.is-active {
+  border: 1px solid color-mix(in srgb, var(--cyan) 40%, transparent);
+  background: color-mix(in srgb, var(--cyan) 7%, transparent);
+}
+
+.bulkbar.is-active .el-button {
+  animation: slide-in-right 0.25s ease;
+}
+
+@keyframes slide-in-right {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
 }
 
 .detail-head {

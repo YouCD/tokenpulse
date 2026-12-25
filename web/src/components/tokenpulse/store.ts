@@ -64,7 +64,6 @@ export interface UIState {
   lengthTab: string
   search: string
   sort: string
-  groupBy: string
   /** 服务端属性过滤（?attr=key:value，AND）；持久化，刷新后保留。 */
   metaFilters: MetaFilter[]
   bulk: string[]
@@ -190,7 +189,6 @@ export const useTokenPulseStore = defineStore('tokenpulse', () => {
     lengthTab: 'avg',
     search: '',
     sort: 'newest',
-    groupBy: 'none',
     metaFilters: [],
     bulk: [],
     presets: [],
@@ -417,30 +415,7 @@ export const useTokenPulseStore = defineStore('tokenpulse', () => {
         /* keep legacy data untouched on failure */
       }
     }
-    // Restore the saved group filter now that groups are known
-    try {
-      const savedGroup = localStorage.getItem(GROUP_KEY)
-      if (savedGroup && savedGroup !== 'none' && groups.value.some((g) => g.id === savedGroup)) {
-        ui.value.groupBy = savedGroup
-      }
-    } catch {
-      /* private mode — stay on default group view */
-    }
   }
-
-  // Persist the active run-group filter so a refresh keeps showing the same group
-  const GROUP_KEY = 'tokenpulse-group'
-  watch(
-    () => ui.value.groupBy,
-    (v) => {
-      try {
-        if (v && v !== 'none') localStorage.setItem(GROUP_KEY, v)
-        else localStorage.removeItem(GROUP_KEY)
-      } catch {
-        /* ignore */
-      }
-    },
-  )
 
   // Persist the sort preference so a refresh keeps the same ordering
   const SORT_KEY = 'tokenpulse-sort'
@@ -487,7 +462,6 @@ export const useTokenPulseStore = defineStore('tokenpulse', () => {
   }
   async function deleteGroup(id: string) {
     groups.value = groups.value.filter((g) => g.id !== id)
-    if (ui.value.groupBy === id) ui.value = { ...ui.value, groupBy: 'none' }
     try {
       await api.deleteGroup(id)
     } catch (e) {
