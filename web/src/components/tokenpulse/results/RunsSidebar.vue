@@ -57,11 +57,7 @@
          actions stay icon buttons with tooltips (text buttons could never
          fit beside the count on one line). -->
     <div class="bulkbar select-all-row" :class="{ 'is-active': props.ui.bulk.length > 0 }">
-      <el-checkbox
-        v-model="selectAll"
-        :indeterminate="isIndeterminate"
-        @change="handleSelectAll"
-      >
+      <el-checkbox v-model="selectAll" :indeterminate="isIndeterminate" @change="handleSelectAll">
         全选
       </el-checkbox>
       <template v-if="props.ui.bulk.length > 0">
@@ -139,177 +135,19 @@
             <span class="cmp-group-count">{{ sec.runs.length }}</span>
           </div>
           <div v-show="!collapsedSections[sec.key]" class="rs-body">
-            <div
+            <RunCard
               v-for="run in sec.runs"
               :key="run.id"
-              class="runcard"
-              :class="{ on: props.ui.resultRunId === run.id, 'is-dragging': draggingId === run.id }"
-              :style="{ '--rc': run.color }"
-              :data-run-id="run.id"
-              @click="selectRun(run.id)"
-            >
-              <el-row class="rc-row" align="middle" :gutter="8">
-                <!-- Left rail: drag grip above the bulk checkbox, stacked
-                     vertically so neither crowds the model id row. -->
-                <el-col :span="2" class="rc-left-col">
-                  <el-tooltip
-                    content="拖到分区头换组 — 拖动时其余分组自动折叠"
-                    placement="top"
-                    popper-class="drag-handle-pop"
-                  >
-                    <!-- Six-dot grip (inline SVG): the EP Rank icon reads
-                         as a crosshair at this size, not a drag handle. -->
-                    <svg
-                      class="drag-handle"
-                      width="10"
-                      height="16"
-                      viewBox="0 0 10 16"
-                      @pointerdown="onHandlePointerDown(run.id, $event)"
-                      @click.stop
-                    >
-                      <circle cx="2.6" cy="2.6" r="1.5" fill="currentColor" />
-                      <circle cx="7.4" cy="2.6" r="1.5" fill="currentColor" />
-                      <circle cx="2.6" cy="8" r="1.5" fill="currentColor" />
-                      <circle cx="7.4" cy="8" r="1.5" fill="currentColor" />
-                      <circle cx="2.6" cy="13.4" r="1.5" fill="currentColor" />
-                      <circle cx="7.4" cy="13.4" r="1.5" fill="currentColor" />
-                    </svg>
-                  </el-tooltip>
-                  <el-checkbox v-model="runBulkSelection[run.id]" @click.stop class="cbx" />
-                </el-col>
-                <el-col :span="22" class="rc-right-col">
-                  <!-- Row 1: the model id owns the whole line. Time, badge and
-                       the action rows sit below so none of them competes with
-                       the id for width (the id is what users scan the list by). -->
-                  <el-row class="rc2-top" justify="space-between" align="middle">
-                    <el-col :span="24" class="rc-name-col">
-                      <!-- No hover bubble on the name: the id is already fully
-                           visible on the card, the tooltip only added noise. -->
-                      <span class="rc2-name"><span class="rc2-mid">{{ run.modelId }}</span></span>
-                    </el-col>
-                  </el-row>
-                  <!-- Row 2: timestamp left; status badge then scenario chips on the
-                       right (badge ahead of the chips, same 18px chip rhythm). run
-                       级重测入口已移除：重测一律从表内行级 ↻ / 重测失败档按钮发起。
-                       属性 chips 不挤这一行，见下面的独立 .rc2-metas 行。
-                       The stamp keeps the full date+time face for every status: the
-                       badge lives in this row now, so it no longer squeezes the
-                       stamp out of the title row. -->
-                  <el-row class="rc2-meta" justify="space-between" align="middle">
-                    <span class="rc-meta-ts">{{ formatStampShort(run.createdAt) }}</span>
-                    <span class="rc2-meta-right">
-                      <el-tag
-                        v-if="run.status !== 'done'"
-                        class="rc2-status"
-                        :type="
-                          run.status === 'cancelled'
-                            ? 'warning'
-                            : run.status === 'running'
-                              ? 'info'
-                              : 'danger'
-                        "
-                        size="small"
-                      >
-                        {{
-                          run.status === 'cancelled'
-                            ? '已取消'
-                            : run.status === 'running'
-                              ? '运行中'
-                              : '失败'
-                        }}
-                      </el-tag>
-                      <!-- Scenario tags: the run's measured scenarios as compact
-                           写作/开发 chips, straight from config.scenarios (seeded
-                           from the list endpoint's scenario string, so they render
-                           before the detail rows are hydrated). -->
-                      <span v-if="runScenariosOf(run).length" class="rc2-scens">
-                        <el-tag v-for="sc in runScenariosOf(run)" :key="sc" size="small" type="primary">
-                          {{ scenarioShort(sc) }}
-                        </el-tag>
-                      </span>
-                    </span>
-                  </el-row>
-                  <!-- Row 3: metrics on the left, export/delete cluster pinned to
-                       the right edge. The status badge lives in the title row, so
-                       this row never splits. -->
-                  <el-row class="rc2-stats" justify="space-between" align="middle">
-                    <el-col :span="16" class="rc-metrics-col">
-                      <el-tooltip
-                        content="Decode 平均速度：该组所有成功测点 decode 阶段平均吞吐（tokens/s）"
-                        placement="top"
-                      >
-                        <span class="rc2-stat">
-                          <span style="color: var(--green)">
-                            <b>{{
-                              getRunAvg(run)?.decTps ? formatTps(getRunAvg(run)!.decTps) : '—'
-                            }}</b>
-                            t/s
-                          </span>
-                        </span>
-                      </el-tooltip>
-                      <el-tooltip
-                        content="PREFILL 平均速度：该组所有成功测点 prefill 阶段平均吞吐（tokens/s）"
-                        placement="top"
-                      >
-                        <span class="rc2-stat">
-                          <span style="color: var(--magenta)">
-                            <b>{{
-                              getRunAvg(run)?.pfillTps ? formatTps(getRunAvg(run)!.pfillTps) : '—'
-                            }}</b>
-                            t/s
-                          </span>
-                        </span>
-                      </el-tooltip>
-                    </el-col>
-                    <el-col :span="8" class="rc-del-col">
-                      <!-- Export keeps its hint (the CSV action is less obvious
-                           than the trash icon); delete stays bare. -->
-                      <el-tooltip content="导出这组数据为 CSV" placement="top">
-                        <el-button
-                          class="rc-exp"
-                          size="small"
-                          text
-                          @click.stop="$emit('export-run', run.id)"
-                        >
-                          <el-icon><Download /></el-icon>
-                        </el-button>
-                      </el-tooltip>
-                      <el-button
-                        class="rc-del"
-                        size="small"
-                        text
-                        @click.stop="$emit('delete-run', run.id)"
-                      >
-                        <el-icon><Delete /></el-icon>
-                      </el-button>
-                    </el-col>
-                  </el-row>
-                  <!-- 属性 chips 放卡片最后一行：第二行已经和戳记/状态徽/场景 chips
-                       抢宽度，挤进去只会把 engine/gpu 截成 "eigine:shal"——恰好藏掉
-                       chips 存在的全部理由；而环境属性是注记不是主指标，压在数字行
-                       下面当脚注最不打架。直出 2 个 + 其余折叠进 +N。 -->
-                  <div v-if="metaChipsOf(run).shown.length" class="rc2-metas">
-                    <!-- 值再长 chip 也不超过行宽：省略号截断，完整键值进悬停
-                       tooltip——无 tooltip 的截断是旧病，带 tooltip 的截断是妥协。 -->
-                    <el-tooltip
-                      v-for="m in metaChipsOf(run).shown"
-                      :key="m.key"
-                      :content="`${m.key}: ${m.value}`"
-                      placement="top"
-                    >
-                      <el-tag size="small" type="success"> {{ m.key }}:{{ m.value }} </el-tag>
-                    </el-tooltip>
-                    <el-tooltip
-                      v-if="metaChipsOf(run).rest"
-                      :content="metaChipsOf(run).restText"
-                      placement="top"
-                    >
-                      <el-tag size="small" type="success">+{{ metaChipsOf(run).rest }}</el-tag>
-                    </el-tooltip>
-                  </div>
-                </el-col>
-              </el-row>
-            </div>
+              :run="run"
+              :checked="!!runBulkSelection[run.id]"
+              :dragging="draggingId === run.id"
+              :selected="props.ui.resultRunId === run.id"
+              @update:checked="runBulkSelection[run.id] = $event"
+              @select="selectRun"
+              @drag-start="onHandlePointerDown"
+              @export-run="$emit('export-run', $event)"
+              @delete-run="$emit('delete-run', $event)"
+            />
           </div>
         </div>
 
@@ -324,45 +162,7 @@
       </div>
     </div>
 
-    <!-- Group manager dialog -->
-    <el-dialog v-model="showGroupMgr" title="分组管理" width="440px" append-to-body>
-      <div class="gm-new">
-        <el-input
-          v-model="newGroupName"
-          size="small"
-          placeholder="新分组名称，如：量化对比 / vLLM 基线"
-          @keyup.enter="createGroup"
-        />
-        <el-button size="small" type="primary" @click="createGroup">创建</el-button>
-      </div>
-      <div v-if="!store.groups.length" class="dim gm-empty">暂无分组 — 先创建一个</div>
-      <div v-for="g in store.groups" :key="g.id" class="gm-row">
-        <template v-if="editingGroupId === g.id">
-          <el-input v-model="editingName" size="small" @keyup.enter="saveRename(g.id)" />
-          <el-button size="small" type="primary" text @click="saveRename(g.id)"> 保存 </el-button>
-          <el-button size="small" text @click="editingGroupId = null"> 取消 </el-button>
-        </template>
-        <template v-else>
-          <b class="gm-name">{{ g.name }}</b>
-          <span class="dim mono">{{ g.runIds.length }} 组</span>
-          <el-tooltip content="重命名" placement="top">
-            <el-button size="small" text @click="startRename(g.id, g.name)">
-              <el-icon><Edit /></el-icon>
-            </el-button>
-          </el-tooltip>
-        </template>
-        <el-tooltip content="删除分组" placement="top">
-          <el-button size="small" type="danger" text @click="store.deleteGroup(g.id)">
-            <el-icon><Delete /></el-icon>
-          </el-button>
-        </el-tooltip>
-      </div>
-      <template #footer>
-        <span class="dim" style="font-size: 11px">
-          分组只归类数据组引用，删除分组不会删除数据
-        </span>
-      </template>
-    </el-dialog>
+    <GroupManagerDialog v-model="showGroupMgr" />
   </el-card>
 
   <!-- Card shadow: a translucent clone of the dragged card following the
@@ -385,6 +185,8 @@
 // groups), drag-to-move between groups, bulk-action bar, run cards, and the
 // group-manager dialog. Mutations that touch the DB (export / delete) are
 // emitted; grouping stays local to the store.
+// Split out: RunCard.vue (one run card), GroupManagerDialog.vue (group
+// management), useRunDrag.ts (pointer drag-to-move state machine).
 import { ref, reactive, computed, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -394,16 +196,16 @@ import {
   Search,
   Switch,
   Delete,
-  Download,
   Folder,
   FolderAdd,
   Close,
-  Edit,
 } from '@element-plus/icons-vue'
-import { formatStampShort, formatTps, scenarioShort } from '../format'
-import { runAvg, type RunAvg } from '../avg'
 import { useTokenPulseStore, type Run } from '../store'
+import { runAvg } from '../avg'
 import MetaFilterCascader from '../common/MetaFilterCascader.vue'
+import RunCard from './RunCard.vue'
+import GroupManagerDialog from './GroupManagerDialog.vue'
+import { useRunDrag } from './useRunDrag'
 
 const store = useTokenPulseStore()
 
@@ -424,28 +226,8 @@ const emit = defineEmits<{
   'update-ui': [{ bulk: string[] }]
 }>()
 
-// ===== Group manager =====
+// ===== Group manager (dialog state lives in GroupManagerDialog) =====
 const showGroupMgr = ref(false)
-const newGroupName = ref('')
-
-const editingGroupId = ref<string | null>(null)
-const editingName = ref('')
-function startRename(id: string, name: string) {
-  editingGroupId.value = id
-  editingName.value = name
-}
-async function saveRename(id: string) {
-  const name = editingName.value.trim()
-  if (name) await store.renameGroup(id, name)
-  editingGroupId.value = null
-}
-
-async function createGroup() {
-  const name = newGroupName.value.trim()
-  if (!name) return
-  await store.createGroup(name)
-  newGroupName.value = ''
-}
 
 async function assignToGroup(cmd: string) {
   let groupId = cmd
@@ -486,13 +268,20 @@ const visibleRuns = computed(() => {
   if (s === 'newest') {
     list.sort((a, b) => b.createdAt - a.createdAt)
   } else if (s === 'dec') {
-    list.sort((a, b) => (getRunAvg(b)?.decTps || 0) - (getRunAvg(a)?.decTps || 0))
+    list.sort((a, b) => runAvgDec(b) - runAvgDec(a))
   } else if (s === 'ttft') {
-    list.sort((a, b) => (getRunAvg(a)?.ttft || 1e12) - (getRunAvg(b)?.ttft || 1e12))
+    list.sort((a, b) => runAvgTtft(a) - runAvgTtft(b))
   }
 
   return list
 })
+
+function runAvgDec(r: Run): number {
+  return runAvg(r.rows)?.decTps || 0
+}
+function runAvgTtft(r: Run): number {
+  return runAvg(r.rows)?.ttft || 1e12
+}
 
 // ===== Inline sections (未分组 + groups) =====
 interface RunSection {
@@ -554,156 +343,9 @@ function toggleSection(key: string) {
   collapsedSections[key] = !collapsedSections[key]
 }
 
-// Pointer-based drag (user's pick over HTML5 DnD): the native drag session
-// kept dying silently — display:none on the source aborts it in Chrome,
-// tooltip poppers eat the mousedown that arms it. Pointer events have no
-// session to abort: the handle's pointerdown starts tracking, a move past
-// the threshold activates the drag, elementFromPoint finds the drop head,
-// and pointerup drops. Only the handle starts a drag; the card face stays
-// click/select friendly, and a plain press-release (no move) does nothing.
-/** id of the run currently being dragged (null when idle). */
-const draggingId = ref<string | null>(null)
-/** Section head currently hovered during a drag (highlighted drop target). */
-const dragOverKey = ref<string | null>(null)
-/** Card shadow: cloned HTML of the dragged card + its viewport position. */
-const ghostHtml = ref<string | null>(null)
-const ghostPos = ref({ x: 0, y: 0 })
-const ghostWidth = ref(300)
-
-const DRAG_THRESHOLD = 6
-/** Press state between pointerdown and activation (null when not pressing). */
-let press: { id: string; startX: number; startY: number } | null = null
-let collapseSnapshot: Record<string, boolean> | null = null
-
-function onHandlePointerDown(id: string, ev: PointerEvent) {
-  if (ev.button !== 0) return
-  ev.preventDefault()
-  press = { id, startX: ev.clientX, startY: ev.clientY }
-  window.addEventListener('pointermove', onPointerMove)
-  window.addEventListener('pointerup', onPointerUp, { once: true })
-  window.addEventListener('pointercancel', onPointerCancel, { once: true })
-}
-
-function activateDrag(id: string, x: number, y: number) {
-  draggingId.value = id
-  // Clone the card's HTML for the shadow BEFORE folding the sections (the
-  // source card goes display:none on collapse, but its markup is already
-  // captured here).
-  const src = document.querySelector(`.runcard[data-run-id="${id}"]`) as HTMLElement | null
-  ghostHtml.value = src ? src.outerHTML : null
-  ghostWidth.value = src?.offsetWidth || 300
-  ghostPos.value = { x, y }
-  // Fold every section, including the source's and 未分组: with pointer
-  // tracking on window, hiding the source card cannot kill anything — all
-  // drop-target heads are on screen at once.
-  if (!collapseSnapshot) {
-    collapseSnapshot = { ...collapsedSections }
-    for (const sec of sections.value) collapsedSections[sec.key] = true
-    ElMessage.info('已折叠全部分组 — 拖到分区头即可换组')
-  }
-}
-
-function headKeyAt(x: number, y: number): string | null {
-  const el = document.elementFromPoint(x, y)?.closest('.rs-head') as HTMLElement | null
-  if (!el) return null
-  // Map the DOM head back to its section key by position in the rendered
-  // .runs-section list (the head carries no data attribute).
-  const idx = [...document.querySelectorAll('.runs-section')].findIndex((s) => s.contains(el))
-  return idx >= 0 ? sections.value[idx]?.key ?? null : null
-}
-
-function onPointerMove(ev: PointerEvent) {
-  if (!press) return
-  if (!draggingId.value) {
-    if (Math.hypot(ev.clientX - press.startX, ev.clientY - press.startY) < DRAG_THRESHOLD) return
-    activateDrag(press.id, ev.clientX, ev.clientY)
-  }
-  ghostPos.value = { x: ev.clientX, y: ev.clientY }
-  dragOverKey.value = headKeyAt(ev.clientX, ev.clientY)
-}
-
-function endPress() {
-  press = null
-  window.removeEventListener('pointermove', onPointerMove)
-}
-
-function onPointerUp(ev: PointerEvent) {
-  if (!press) return
-  const id = press.id
-  endPress()
-  if (!draggingId.value) return // press released without ever dragging
-  const key = headKeyAt(ev.clientX, ev.clientY)
-  draggingId.value = null
-  ghostHtml.value = null
-  dragOverKey.value = null
-  restoreCollapseSnapshot()
-  if (key) void moveRunToSection(key, id)
-}
-
-function onPointerCancel() {
-  endPress()
-  if (draggingId.value) {
-    draggingId.value = null
-    ghostHtml.value = null
-    dragOverKey.value = null
-    restoreCollapseSnapshot()
-  }
-}
-
-function restoreCollapseSnapshot() {
-  if (!collapseSnapshot) return
-  const snap = collapseSnapshot
-  collapseSnapshot = null
-  for (const key of Object.keys(collapsedSections)) {
-    if (!(key in snap)) delete collapsedSections[key]
-  }
-  Object.assign(collapsedSections, snap)
-}
-
-async function moveRunToSection(key: string, id: string) {
-  if (key === '__none__') {
-    // Drop on 未分组 = remove from every group the run belongs to.
-    for (const g of store.groups) {
-      if (g.runIds.includes(id)) await store.removeRunsFromGroup(g.id, [id])
-    }
-    ElMessage.success('已移出分组')
-  } else {
-    // Additive, same semantics as the bulk bar's 加入分组 (a run may belong
-    // to several groups; it is not auto-removed from the others).
-    await store.addRunsToGroup(key, [id])
-    const g = store.groups.find((x) => x.id === key)
-    ElMessage.success(`已加入 ${g?.name || ''}`)
-  }
-}
-
-// Thin adapter over the shared runAvg(): the run cards always describe the
-// whole run, so no scenario filtering applies here.
-function getRunAvg(run: Run): RunAvg | null {
-  return runAvg(run.rows)
-}
-
-/** A run's scenarios for the row-2 tags: the configured list wins (it is
- *  seeded at load time and complete from the start); rows are the fallback
- *  for runs persisted before scenarios were recorded. */
-function runScenariosOf(run: Run): string[] {
-  const configured = run.config?.scenarios || []
-  if (configured.length) return configured
-  return [...new Set((run.rows || []).map((r: any) => r.scenario).filter(Boolean))].sort()
-}
-
-// ===== Attribute (meta) filter & chips =====
-
-/** 卡片上的属性 chips：最多直出 2 个，其余折叠进 +N。 */
-function metaChipsOf(run: Run) {
-  const entries = Object.entries(run.meta || {})
-  const shown = entries.slice(0, 2).map(([key, value]) => ({ key, value }))
-  const rest = entries.slice(2)
-  return {
-    shown,
-    rest: rest.length,
-    restText: rest.map(([k, v]) => `${k}:${v}`).join('、'),
-  }
-}
+// ===== Drag-to-move (state machine in useRunDrag.ts) =====
+const { draggingId, dragOverKey, ghostHtml, ghostPos, ghostWidth, onHandlePointerDown } =
+  useRunDrag(store, sections, collapsedSections)
 
 // ===== Bulk selection =====
 const runBulkSelection = ref<Record<string, boolean>>({})

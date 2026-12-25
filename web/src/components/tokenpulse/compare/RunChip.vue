@@ -1,10 +1,5 @@
 <template>
-  <el-tooltip
-    :content="note"
-    :disabled="!note"
-    placement="top"
-    popper-class="cmp-chip-pop"
-  >
+  <el-tooltip :content="note" :disabled="!note" placement="top" popper-class="cmp-chip-pop">
     <el-button
       size="small"
       class="cmp-chip"
