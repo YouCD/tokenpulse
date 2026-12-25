@@ -178,8 +178,10 @@ function exportComparison() {
 </script>
 
 <style scoped>
+/* Body padding is zeroed here; the picker's 已选择 strip and scrollable
+   group sections carry their own padding (see tokenpulse.css). */
 :deep(.picker-panel .el-card__body) {
-  padding: 12px 16px 16px;
+  padding: 0;
 }
 :deep(.picker-panel .el-card__header) {
   padding-left: 16px;

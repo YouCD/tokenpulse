@@ -51,6 +51,11 @@ export interface MetaFacets {
   keys: { key: string; values: { value: string; count: number }[] }[]
 }
 
+/** Maximum number of runs the compare lab holds at once; picking beyond this
+ *  evicts the earliest selection. Shared by the results sidebar and the
+ *  compare picker so the cap can never drift between the two. */
+export const MAX_COMPARE = 5
+
 export interface UIState {
   view: string
   resultRunId: string | null

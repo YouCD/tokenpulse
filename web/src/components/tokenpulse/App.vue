@@ -178,7 +178,7 @@ import ResultsView from './results/ResultsView.vue'
 import CompareView from './compare/CompareView.vue'
 import RequestDetail from './common/RequestDetail.vue'
 import ProviderDialog from './common/ProviderDialog.vue'
-import { useTokenPulseStore, type Run, type Selection, type UIState } from './store'
+import { useTokenPulseStore, MAX_COMPARE, type Run, type Selection, type UIState } from './store'
 import { useRoute, useRouter } from 'vue-router'
 import { useLiveRun } from './composables/useLiveRun'
 import { useRunsData } from './composables/useRunsData'
@@ -350,9 +350,9 @@ function toggleCompare(runId: string) {
   if (index > -1) {
     ids.splice(index, 1)
   } else {
-    if (ids.length >= 8) {
+    if (ids.length >= MAX_COMPARE) {
       ids.shift()
-      ElMessage.info('对比最多 8 组，已替换最早一组')
+      ElMessage.info(`对比最多 ${MAX_COMPARE} 组，已替换最早一组`)
     }
     ids.push(runId)
   }

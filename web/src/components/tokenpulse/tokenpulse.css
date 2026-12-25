@@ -1568,11 +1568,38 @@ bold label */
   flex: 1;
 }
 
+/* Results rail: only the run-card column scrolls. The card body becomes a
+   non-scrolling flex column (header / toolbar / bulk bar / 全选 stay pinned)
+   and .runs-scroll is the single scroll viewport inside it. The .el-card__body
+   selector carries the runs-panel class so it outranks the shared
+   .side-col > .el-card:not(.collapsed) > .el-card__body overflow rule. */
+.side-col > .el-card.runs-panel:not(.collapsed) > .el-card__body {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.runs-toolbar,
+.bulkbar {
+  flex: none;
+}
+
 .runs-list {
   display: flex;
   flex-direction: column;
   gap: 9px;
   padding-right: 4px;
+  flex: 1;
+  min-height: 0;
+}
+
+.runs-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
 }
 
 .select-all {
@@ -2192,27 +2219,88 @@ bold label */
   margin-bottom: 16px;
   /* Fixed height with internal scrolling (user's pick): with dozens of runs
      the card used to stretch to the length of the page and push the chart
-     and tables below the fold. The card header stays put; the body
-     (presets + chip groups) scrolls inside. Tooltips teleport to body, so
-     the scroll container never clips them. */
-  height: 460px;
+     and tables below the fold. The card header stays put; inside the body the
+     已选择 strip is pinned and only the chip groups below it scroll. Tooltips
+     teleport to body, so the scroll container never clips them. */
+  height: 550px;
   display: flex;
   flex-direction: column;
 }
 
+/* Body is a flex column, not a scroller: the 已选择 strip (flex:none) stays
+   pinned while .cmp-groups-scroll (flex:1) scrolls beneath it. Sections carry
+   their own horizontal padding so the scroller's bar sits flush with the
+   card edge. */
 .picker-panel > .el-card__body {
   flex: 1 1 auto;
   min-height: 0;
-  overflow: auto;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+}
+
+/* ===== 已选择 strip (pinned, never scrolls) ===== */
+.cmp-selected {
+  flex: none;
+  padding: 10px 16px 12px;
+  border-bottom: 1px dashed var(--line);
+}
+
+.cmp-selected-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.cmp-selected-head > .el-icon {
+  color: var(--cyan);
+  font-size: 13px;
+}
+
+.cmp-sel-clear {
+  font-size: 11px;
+  padding: 0 4px;
+}
+
+/* Selection-order chips, wrapping; fixed chip width keeps the strip uniform
+   (the group grid's 100%-of-column rule doesn't apply outside .cmp-picker). */
+.cmp-selected-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.cmp-selected-chips .cmp-chip {
+  width: 220px;
+  flex: 0 0 220px;
+  margin: 0;
+}
+
+/* Placeholder keeps the strip's height stable when nothing is selected, so
+   the first pick doesn't shift the groups below. */
+.cmp-selected-empty {
+  font-size: 11.5px;
+  color: var(--faint);
+  padding: 2px 0;
+}
+
+/* ===== Scrollable chip groups ===== */
+.cmp-groups-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 16px 16px;
   scrollbar-width: thin;
   scrollbar-color: var(--line2) transparent;
 }
 
-.picker-panel > .el-card__body::-webkit-scrollbar {
+.cmp-groups-scroll::-webkit-scrollbar {
   width: 10px;
 }
 
-.picker-panel > .el-card__body::-webkit-scrollbar-thumb {
+.cmp-groups-scroll::-webkit-scrollbar-thumb {
   background: var(--line2);
   border-radius: 5px;
   border: 2px solid transparent;
@@ -2597,6 +2685,19 @@ bold label */
 
   .side-col > .el-card > .el-card__body {
     overflow: visible;
+  }
+
+  /* Narrow screens go back to one normal page scroll: un-pin the runs rail
+     split so the whole card spreads at natural height. */
+  .side-col > .el-card.runs-panel:not(.collapsed) > .el-card__body {
+    display: block;
+    overflow: visible;
+  }
+
+  .runs-list,
+  .runs-scroll {
+    overflow: visible;
+    flex: none;
   }
 
   /* Narrow screens stack the sidebar above the details; the folded rail is
